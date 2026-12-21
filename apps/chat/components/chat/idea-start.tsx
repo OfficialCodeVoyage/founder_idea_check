@@ -4,6 +4,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   useCallback,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -17,6 +18,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { PHASES } from "@/lib/phases/definitions";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/session-provider";
+import { clearIdeaDraft, readIdeaDraft } from "./idea-draft";
 import { useStartIdeaTest } from "./use-start-idea-test";
 
 const FIRST_PHASE = PHASES[0];
@@ -74,7 +76,12 @@ export function IdeaStart({
   const textareaId = useId();
   const hintId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [description, setDescription] = useState("");
+  // Usually empty. "Test this business" on a listing leaves a text here
+  // (`components/listings/test-business-button.tsx`), and it is taken once: read
+  // while rendering, which may happen twice, and cleared only after the screen
+  // is up, so a later visit starts empty.
+  const [description, setDescription] = useState(readIdeaDraft);
+  useEffect(clearIdeaDraft, []);
   const [isStarting, setIsStarting] = useState(false);
   // A synchronous latch beside the state: two Enters inside one frame both
   // read `isStarting` as false, and each would create a project.

@@ -17,6 +17,11 @@ const IDEA_FACT_KEYS = [
 ] as const;
 
 const LAST_PARTIAL_WORD = /\s+\S*$/;
+/**
+ * The labels the interviewer puts on a claim (`prompts/persona/honesty-protocol.md`). They say how
+ * well it is known, not what the business is.
+ */
+const CLAIM_LABEL = /\[(?:Data|Estimate|Assumption)\]\s*/g;
 
 /**
  * PURE. The search text a project's page starts with, one fact per line, for
@@ -26,7 +31,10 @@ export function ideaTextFromFacts(
   facts: readonly { key: string; value: string }[]
 ): string {
   const text = IDEA_FACT_KEYS.flatMap((key) => {
-    const value = facts.find((fact) => fact.key === key)?.value.trim();
+    const value = facts
+      .find((fact) => fact.key === key)
+      ?.value.replace(CLAIM_LABEL, "")
+      .trim();
     return value ? [value] : [];
   }).join("\n");
   if (text.length <= MAX_LISTING_SEARCH_CHARS) {

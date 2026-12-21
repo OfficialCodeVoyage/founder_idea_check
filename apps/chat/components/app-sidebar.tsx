@@ -1,4 +1,5 @@
 import { Cpu } from "lucide-react";
+import { ForSaleButton } from "@/components/for-sale-button";
 import { InternalLink } from "@/components/internal-link";
 import { NewChatButton } from "@/components/new-chat-button";
 import { SearchChatsButton } from "@/components/search-chats";
@@ -33,6 +34,9 @@ export function AppSidebar() {
 
           <SidebarMenuItem>
             <SearchChatsButton />
+          </SidebarMenuItem>
+          <SidebarMenuItem>
+            <ForSaleButton />
           </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton asChild tooltip="Models">

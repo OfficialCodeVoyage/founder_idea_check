@@ -48,12 +48,10 @@ const GENERIC_WORDS: ReadonlySet<string> = new Set([
   "tool",
   "web",
   "website",
-  // What every tool says it does.
-  "management",
-  "manager",
-  "support",
-  "tracker",
-  "tracking",
+  // What every listing says.
+  "code",
+  "point",
+  "sale",
   // Half of "real estate", whose other half finds it. Alone it is any "real".
   "real",
   // Who everything is for.
@@ -180,19 +178,51 @@ const ES_PLURAL_ENDING = /(?:s|sh|ch|x|z)es$/;
 /** "gas", "sms" and "ios" are whole words; "apps" and "gyms" are plurals. */
 const MIN_PLURAL_CHARS = 4;
 
-/** Two ways to write one word, which the split below would make two. */
-const E_COMMERCE = /\be[- ]commerce\b/g;
+/**
+ * What many tools say they do. Too vague to search for beside a telling word,
+ * and still better than the generic ones: "project management software" is
+ * searched as "management".
+ */
+const VAGUE_WORDS: ReadonlySet<string> = new Set([
+  "management",
+  "manager",
+  "support",
+  "tracker",
+  "tracking",
+]);
+
+/**
+ * Words people also write as two, which the split below would leave as two that
+ * mean something else ("no-code" is not "code"). Each in its two-part spelling.
+ */
+const COMPOUNDS = [
+  "e-commerce",
+  "e-mail",
+  "no-code",
+  "low-code",
+  "no-show",
+  "co-working",
+  "non-profit",
+  "skin care",
+  "health care",
+  "child care",
+] as const;
+const JOINT = /[- ]/;
+const IN_TWO_PARTS = new RegExp(
+  `\\b(?:${COMPOUNDS.map((word) => word.replace(JOINT, "[- ]")).join("|")})(?=s?\\b)`,
+  "g"
+);
 
 /**
  * PURE. Lowercase, accents dropped, so "Hôtel" and "hotel" are one word, and
- * "e-commerce" the one word "ecommerce".
+ * "e-commerce" and "e commerce" the one word "ecommerce".
  */
 function plain(text: string): string {
   return text
     .normalize("NFKD")
     .replace(COMBINING_MARKS, "")
     .toLowerCase()
-    .replace(E_COMMERCE, "ecommerce");
+    .replace(IN_TWO_PARTS, (word) => word.replace(JOINT, ""));
 }
 
 /**
@@ -200,7 +230,10 @@ function plain(text: string): string {
  * finds only the one it was given.
  */
 export function spellingsOf(word: string): string[] {
-  return word === "ecommerce" ? [word, "e-commerce"] : [word];
+  const inTwoParts = COMPOUNDS.find((compound) =>
+    wordForms(word).includes(compound.replace(JOINT, ""))
+  );
+  return inTwoParts ? [word, inTwoParts] : [word];
 }
 
 /** PURE. Every word of a text, in any script, in order. */
@@ -233,14 +266,15 @@ function wordForms(word: string): string[] {
   return forms;
 }
 
-function isGeneric(word: string): boolean {
-  return wordForms(word).some((form) => GENERIC_WORDS.has(form));
+function isOneOf(words: ReadonlySet<string>, word: string): boolean {
+  return wordForms(word).some((form) => words.has(form));
 }
 
 /**
  * PURE. The first `max` words worth searching for: each once (a plural is not a
- * second word), without the generic ones. When there is nothing BUT generic
- * words they are kept, because a broad search the founder can narrow beats none.
+ * second word), the telling ones only. When there are none the vague ones are
+ * used, and after them the generic ones, because a broad search the founder can
+ * narrow beats none.
  */
 export function pickSearchWords(
   words: readonly string[],
@@ -252,11 +286,15 @@ export function pickSearchWords(
       word.length <= MAX_SEARCH_WORD_CHARS &&
       !(ONLY_DIGITS.test(word) || SMALL_WORDS.has(word))
   );
-  const specific = usable.filter((word) => !isGeneric(word));
+  const notGeneric = usable.filter((word) => !isOneOf(GENERIC_WORDS, word));
+  const telling = notGeneric.filter((word) => !isOneOf(VAGUE_WORDS, word));
+  const candidates = [telling, notGeneric, usable].find(
+    (words) => words.length > 0
+  );
 
   const picked: string[] = [];
   const seen = new Set<string>();
-  for (const word of specific.length > 0 ? specific : usable) {
+  for (const word of candidates ?? []) {
     if (picked.length === max) {
       break;
     }
@@ -280,11 +318,6 @@ export function pickSearchWords(
 const ENGLISH_GLUE: ReadonlySet<string> = new Set(
   "the and to for that are with who their they an by from it is of".split(" ")
 );
-/** Never a search word, whatever the model answers ("software as a service"). */
-const SMALL_WORDS: ReadonlySet<string> = new Set([
-  ...ENGLISH_GLUE,
-  ..."as at be in no on or our we your".split(" "),
-]);
 const OTHER_GLUE: ReadonlySet<string> = new Set(
   [
     "les une qui dans avec aux ils leurs", // French
@@ -298,6 +331,14 @@ const OTHER_GLUE: ReadonlySet<string> = new Set(
     .join(" ")
     .split(" ")
 );
+/** Never a search word, whatever the model answers ("software as a service"). */
+const SMALL_WORDS: ReadonlySet<string> = new Set([
+  ...ENGLISH_GLUE,
+  ..."as at be in no on or our we your".split(" "),
+  ...OTHER_GLUE,
+]);
+/** Asked for with its accent: without it, it is the English word "fur". */
+const GERMAN_FOR = /(?<!\p{L})für(?!\p{L})/giu;
 /** One can be part of a name ("El Paso"). */
 const MIN_OTHER_GLUE = 2;
 
@@ -306,7 +347,8 @@ function isInAnotherLanguage(text: string): boolean {
   const words = wordsOf(text);
   const count = (glue: ReadonlySet<string>) =>
     words.filter((word) => glue.has(word)).length;
-  const others = count(OTHER_GLUE);
+  const others =
+    count(OTHER_GLUE) + (text.normalize("NFC").match(GERMAN_FOR)?.length ?? 0);
   return others >= MIN_OTHER_GLUE && others > count(ENGLISH_GLUE);
 }
 

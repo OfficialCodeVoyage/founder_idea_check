@@ -1,5 +1,6 @@
 import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
+import { businessTestText } from "@/lib/listings/business-test-text";
 import { LISTING_SOURCES } from "@/lib/listings/sources";
 import type { MatchedListing } from "@/lib/listings/types";
 import { cn } from "@/lib/utils";
@@ -169,7 +170,12 @@ function TestBusiness({ listing }: { listing: MatchedListing }) {
       </p>
     );
   }
-  return <TestBusinessButton listing={listing} />;
+  return (
+    <TestBusinessButton
+      text={businessTestText(listing)}
+      title={listing.title}
+    />
+  );
 }
 
 export function ListingRow({

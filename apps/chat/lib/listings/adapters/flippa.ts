@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { fetchJson, type HttpFailure } from "../http";
 import type { ListingAdapter } from "../types";
+import { spellingsOf } from "../words";
 import {
   type ItemReading,
   missingKey,
@@ -122,14 +123,30 @@ function searchPageUrl(keyword: string, maxPriceUsd: number | null): string {
 
 /** Apify's answers for a run that started and did not finish. */
 const FAILED_RUN_STATUSES: ReadonlySet<number> = new Set([400, 408]);
-/** Sooner than this, a broken connection cannot have been a run. */
+/** A server error sooner than this came instead of a run, not after one. */
 const MIN_RUN_MS = 3000;
 
-/** PURE. Whether a reply without rows may still be a run Apify bills. */
-function mayHaveRun(status: number | null, elapsedMs: number): boolean {
-  return status === null
-    ? elapsedMs >= MIN_RUN_MS
-    : (status >= 200 && status < 300) || FAILED_RUN_STATUSES.has(status);
+/**
+ * PURE. Whether a reply without rows may still be a run Apify bills. Yes unless
+ * something shows that none started: a run booked for nothing is the smaller
+ * mistake.
+ */
+function mayHaveRun({
+  elapsedMs,
+  neverSent,
+  status,
+}: {
+  elapsedMs: number;
+  neverSent: boolean;
+  status: number | null;
+}): boolean {
+  if (status === null) {
+    return !neverSent;
+  }
+  if (status >= 500) {
+    return elapsedMs >= MIN_RUN_MS;
+  }
+  return status < 300 || FAILED_RUN_STATUSES.has(status);
 }
 
 /**
@@ -153,7 +170,7 @@ export function createFlippaAdapter({
     if (!token) {
       return missingKey(SOURCE_ID, "APIFY_TOKEN");
     }
-    const keywords = plan.keywords.slice(0, MAX_KEYWORDS);
+    const keywords = plan.keywords.flatMap(spellingsOf).slice(0, MAX_KEYWORDS);
     // With no search page the scraper browses everything, and still charges.
     if (keywords.length === 0) {
       return sourceFailure(SOURCE_ID, {
@@ -186,7 +203,7 @@ export function createFlippaAdapter({
       statusFailures: STATUS_FAILURES,
     });
     if (!reply.ok) {
-      if (mayHaveRun(reply.status, Date.now() - startedAt)) {
+      if (mayHaveRun({ ...reply, elapsedMs: Date.now() - startedAt })) {
         onRun?.(null);
       }
       return sourceFailure(SOURCE_ID, reply.failure);

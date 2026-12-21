@@ -31,7 +31,7 @@ const JUDGED_FITS = ["same-problem", "same-market"] as const;
 type JudgedFit = (typeof JUDGED_FITS)[number];
 
 /** Shown when the model's own sentence cannot be. */
-const DEFAULT_WHY: Record<JudgedFit, string> = {
+export const DEFAULT_WHY: Record<JudgedFit, string> = {
   "same-problem": "Looks like it solves the same problem as your idea.",
   "same-market": "Looks like it serves the same market as your idea.",
 };

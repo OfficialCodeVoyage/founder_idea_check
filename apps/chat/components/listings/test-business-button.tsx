@@ -3,8 +3,6 @@
 import { useRouter } from "next/navigation";
 import { leaveIdeaDraft } from "@/components/chat/idea-draft";
 import { Button } from "@/components/ui/button";
-import { businessTestText } from "@/lib/listings/business-test-text";
-import type { MatchedListing } from "@/lib/listings/types";
 
 /**
  * Opens the home screen with the idea box filled in. It sends and spends
@@ -13,17 +11,24 @@ import type { MatchedListing } from "@/lib/listings/types";
  * Never rendered for a marketplace that forbids AI use, since the text ends up
  * in a chat (`listing-row.tsx::TestBusiness`).
  */
-export function TestBusinessButton({ listing }: { listing: MatchedListing }) {
+export function TestBusinessButton({
+  text,
+  title,
+}: {
+  /** `lib/listings/business-test-text.ts::businessTestText`, made on the server. */
+  text: string;
+  title: string;
+}) {
   const router = useRouter();
 
   const openHome = () => {
-    leaveIdeaDraft(businessTestText(listing));
+    leaveIdeaDraft(text);
     router.push("/");
   };
 
   return (
     <Button
-      aria-label={`Test this business: ${listing.title}`}
+      aria-label={`Test this business: ${title}`}
       onClick={openHome}
       size="sm"
       type="button"

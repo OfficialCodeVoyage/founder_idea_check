@@ -1,4 +1,5 @@
-import type { ListingLane } from "@/lib/listings/types";
+import { appliedALimit } from "@/lib/listings/sources";
+import type { ListingLane, ListingSearch } from "@/lib/listings/types";
 import { cn } from "@/lib/utils";
 
 /** Where the line above the results points for the reasons. */
@@ -16,9 +17,11 @@ const STATE_TONE: Record<ListingLane["state"], string> = {
   searched: "text-state-met",
 };
 
-function countsOf(lane: ListingLane, hasLimits: boolean): string {
+function countsOf(lane: ListingLane, search: ListingSearch): string {
   if (lane.found === 0) {
-    return hasLimits ? "Nothing found within your limits." : "Nothing found.";
+    return appliedALimit(lane.sourceId, search)
+      ? "Nothing found within your limits."
+      : "Nothing found.";
   }
   const parts = [
     `${lane.found} found`,
@@ -36,12 +39,11 @@ function countsOf(lane: ListingLane, hasLimits: boolean): string {
  * marketplaces were not searched".
  */
 export function SiteReport({
-  hasLimits,
   lanes,
+  search,
 }: {
-  /** The founder set a price or profit limit. */
-  hasLimits: boolean;
   lanes: readonly ListingLane[];
+  search: ListingSearch;
 }) {
   return (
     <section aria-labelledby={SITE_REPORT_ID}>
@@ -65,7 +67,7 @@ export function SiteReport({
               {STATE_LABEL[lane.state]}
             </span>
             <span className="@2xl:col-span-1 col-span-2 break-words text-muted-foreground tabular-nums">
-              {lane.state === "searched" ? countsOf(lane, hasLimits) : null}
+              {lane.state === "searched" ? countsOf(lane, search) : null}
               {lane.state === "searched" && lane.note ? " " : null}
               {lane.note}
             </span>

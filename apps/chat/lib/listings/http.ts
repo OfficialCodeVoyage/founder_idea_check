@@ -13,8 +13,14 @@ export type HttpFailure = { kind: SignalFailureKind; detail: string };
 
 export type JsonReply =
   | { ok: true; body: unknown }
-  /** `status` is null when no answer arrived at all. */
-  | { ok: false; failure: HttpFailure; status: number | null };
+  | {
+      ok: false;
+      failure: HttpFailure;
+      /** Null when no answer arrived at all. */
+      status: number | null;
+      /** The connection was never made, so the site did nothing. */
+      neverSent: boolean;
+    };
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 
@@ -45,6 +51,27 @@ function describeStatus(status: number, site: string): HttpFailure {
     kind: "unavailable",
     detail: `${site} answered with an error (HTTP ${status}).`,
   };
+}
+
+/** Node's names for a connection that never opened. */
+const NEVER_SENT_CODES: ReadonlySet<unknown> = new Set([
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+/** PURE. `fetch` throws a bare TypeError and puts the reason in its cause. */
+function wasNeverSent(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : null;
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "code" in cause &&
+    NEVER_SENT_CODES.has(cause.code)
+  );
 }
 
 /** NEVER THROWS. One JSON request: the parsed body, or why there is none. */
@@ -81,6 +108,7 @@ export async function fetchJson({
       return {
         ok: false,
         status,
+        neverSent: false,
         failure:
           statusFailures?.[response.status] ??
           describeStatus(response.status, site),
@@ -88,12 +116,14 @@ export async function fetchJson({
     }
     return { ok: true, body: await response.json() };
   } catch (error) {
+    const neverSent = wasNeverSent(error);
     // The body is still arriving after `fetch` resolves, so a stop or the time
     // limit can land in `json()` too. Both are asked about before the error is.
     if (abortSignal?.aborted) {
       return {
         ok: false,
         status,
+        neverSent,
         failure: {
           kind: "unavailable",
           detail: `The search was stopped before ${site} answered.`,
@@ -104,6 +134,7 @@ export async function fetchJson({
       return {
         ok: false,
         status,
+        neverSent,
         failure: {
           kind: "unavailable",
           detail: `${site} did not answer in time.`,
@@ -114,6 +145,7 @@ export async function fetchJson({
       return {
         ok: false,
         status,
+        neverSent,
         failure: {
           kind: "schema-drift",
           detail: `${site} sent a reply that could not be read.`,
@@ -123,6 +155,7 @@ export async function fetchJson({
     return {
       ok: false,
       status,
+      neverSent,
       failure: {
         kind: "unavailable",
         detail: `${site} could not be reached.`,

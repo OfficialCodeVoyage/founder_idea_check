@@ -1,3 +1,4 @@
+import { appliedALimit } from "@/lib/listings/sources";
 import {
   LISTING_FITS,
   type ListingLane,
@@ -66,13 +67,6 @@ function searchLimits({
           `Stated yearly profit of ${formatDollars(minAnnualProfitUsd)} or more`,
         ]),
   ];
-}
-
-function hasLimits({
-  maxPriceUsd,
-  minAnnualProfitUsd,
-}: ListingScanResult["search"]): boolean {
-  return maxPriceUsd !== null || minAnnualProfitUsd !== null;
 }
 
 /** How much of the market was looked at, before any result is read. */
@@ -145,7 +139,7 @@ function describeEmpty({
   }
   // Some marketplaces apply the limits themselves and send back only what is
   // inside them, so nothing says how much there was outside.
-  if (hasLimits(search)) {
+  if (searched.some((lane) => appliedALimit(lane.sourceId, search))) {
     return {
       detail:
         "The marketplaces that were searched had nothing close to this within your limits. A wider limit, or other words for the same market, may find more.",
@@ -310,7 +304,7 @@ export function ScanResults({
         ) : null}
       </section>
 
-      <SiteReport hasLimits={hasLimits(search)} lanes={lanes} />
+      <SiteReport lanes={lanes} search={search} />
     </div>
   );
 }

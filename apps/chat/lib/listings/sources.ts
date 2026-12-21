@@ -4,8 +4,11 @@ import type { DeploymentMode, ProviderDescriptor } from "@/lib/signals/types";
 import {
   LISTING_SOURCE_IDS,
   type Listing,
+  type ListingSearch,
   type ListingSourceId,
 } from "./types";
+
+type SearchLimits = Pick<ListingSearch, "maxPriceUsd" | "minAnnualProfitUsd">;
 
 /**
  * THE MARKETPLACES, AND WHAT EACH ONE LETS US DO.
@@ -27,6 +30,11 @@ export type ListingSourceDescriptor = ProviderDescriptor<ListingSourceId> & {
    */
   mayReachModel: boolean;
   /**
+   * The founder's limits this marketplace is asked to apply itself. It then
+   * sends back only what is inside them, and nobody counts the rest.
+   */
+  appliesLimits: readonly (keyof SearchLimits)[];
+  /**
    * Is a listing's title the business's name? Elsewhere it is a sales headline,
    * often with the revenue in it ("$16.9K Per Month Subscription Business").
    */
@@ -46,6 +54,7 @@ export const LISTING_SOURCES: Readonly<
     enabledInSelfHost: true,
     requiredCredentials: [],
     mayReachModel: true,
+    appliesLimits: [],
     titleIsName: false,
     gateReason:
       "Official Marketplace API, no key. Its documentation invites other sites to show the listings and asks for at most one request a second.",
@@ -58,6 +67,7 @@ export const LISTING_SOURCES: Readonly<
     enabledInSelfHost: true,
     requiredCredentials: [],
     mayReachModel: true,
+    appliesLimits: [],
     titleIsName: true,
     gateReason:
       "Official public, read-only MCP server, offered to AI agents without an account.",
@@ -72,6 +82,7 @@ export const LISTING_SOURCES: Readonly<
     // Its API policy (terms section 9.3) forbids using API data to "ground" an
     // AI model or fill a recommendation system without written permission.
     mayReachModel: false,
+    appliesLimits: ["maxPriceUsd"],
     titleIsName: true,
     gateReason:
       "Official API with your own key. TrustMRR allows private research with it, and forbids showing the data in a product for other people without written permission.",
@@ -84,6 +95,7 @@ export const LISTING_SOURCES: Readonly<
     enabledInSelfHost: true,
     requiredCredentials: ["ACQUIRE_API_KEY"],
     mayReachModel: true,
+    appliesLimits: ["maxPriceUsd", "minAnnualProfitUsd"],
     titleIsName: false,
     gateReason:
       "Official API with your own key, which needs a paid Acquire.com buyer plan. The key is personal, so it cannot serve other people.",
@@ -96,6 +108,7 @@ export const LISTING_SOURCES: Readonly<
     enabledInSelfHost: true,
     requiredCredentials: ["APIFY_TOKEN"],
     mayReachModel: true,
+    appliesLimits: ["maxPriceUsd"],
     titleIsName: false,
     gateReason:
       "Flippa has no open API and its terms forbid automated reading. This uses a paid third-party scraper on your own Apify account, at your own risk.",
@@ -127,6 +140,16 @@ export function decideListingGate(
   mode: DeploymentMode<ListingSourceId>
 ): GateOutcome {
   return decideProviderGate(LISTING_SOURCES[sourceId], mode);
+}
+
+/** PURE. Whether this marketplace left something out because of a limit. */
+export function appliedALimit(
+  sourceId: ListingSourceId,
+  search: SearchLimits
+): boolean {
+  return LISTING_SOURCES[sourceId].appliesLimits.some(
+    (limit) => search[limit] !== null
+  );
 }
 
 declare const modelSafe: unique symbol;

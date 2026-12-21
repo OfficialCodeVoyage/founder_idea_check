@@ -8,9 +8,9 @@ paths:
 # Businesses for sale — landmines
 
 - **A listing is never evidence.** Nothing from `lib/listings/` is written to `ProjectFact` or reaches the gate judge, the
-  extractor or the interviewer. "Test this business" puts a plain name or kind, what the business does and
-  the link into the home box (`business-test-text.ts`). The founder sends that text as their own words, so a seller's
-  claim, figure or headline stays out of it.
+  extractor or the interviewer. "Test this business" is the one way listing text enters a chat, when the
+  founder sends it (`business-test-text.ts`): a plain name or kind, the link, and the match model's sentence marked as
+  coming from an unchecked listing. No figure and no seller's sentence.
 - **TrustMRR's data never reaches a model** (ADR-0006). `match.ts` takes only `ModelSafeListing`, got through
   `sources.ts::isModelSafe`; never write an assertion to that type. Guard: the compiler, no test.
 - **Official access only.** A new marketplace needs an interface it publishes for this purpose. Flippa is the one named

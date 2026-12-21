@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { leaveIdeaDraft } from "@/components/chat/idea-draft";
 import { Button } from "@/components/ui/button";
+import { businessTestText } from "@/lib/listings/business-test-text";
+import type { Listing } from "@/lib/listings/types";
 
 /**
  * Opens the home screen with the idea box filled in. It sends and spends
@@ -11,25 +13,17 @@ import { Button } from "@/components/ui/button";
  * Never rendered for a marketplace that forbids AI use, since the text ends up
  * in a chat (`listing-row.tsx::TestBusiness`).
  */
-export function TestBusinessButton({
-  title,
-  url,
-}: {
-  title: string;
-  url: string;
-}) {
+export function TestBusinessButton({ listing }: { listing: Listing }) {
   const router = useRouter();
 
   const openHome = () => {
-    leaveIdeaDraft(
-      `I'm considering buying "${title}" (${url}). Help me test whether people really have the problem it solves.`
-    );
+    leaveIdeaDraft(businessTestText(listing));
     router.push("/");
   };
 
   return (
     <Button
-      aria-label={`Test this business: ${title}`}
+      aria-label={`Test this business: ${listing.title}`}
       onClick={openHome}
       size="sm"
       type="button"

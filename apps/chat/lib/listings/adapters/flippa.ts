@@ -1,14 +1,17 @@
 import { z } from "zod";
+import type { SignalFailureKind } from "@/lib/signals/types";
 import { fetchJson, type HttpFailure } from "../http";
 import type { ListingAdapter } from "../types";
 import {
   type ItemReading,
   missingKey,
+  noteOf,
   readItems,
   sourceFailure,
   toListing,
   uniqueById,
   unreadableReply,
+  unreadableSentence,
 } from "./shared";
 
 /**
@@ -101,7 +104,8 @@ function readItem(item: unknown): ItemReading {
     annualRevenueUsd: usd(listing.annualRevenue),
     annualProfitUsd: usd(listing.annualProfit),
     revenueVerified: listing.hasVerifiedRevenue === true,
-    figuresAnnualised: false,
+    // The scraper gives "monthly x 12" for both.
+    figuresAnnualised: true,
     listedAt: null,
   });
 }
@@ -117,12 +121,28 @@ function searchPageUrl(keyword: string, maxPriceUsd: number | null): string {
   return url.href;
 }
 
+/** Refusals that come before a run starts, so nothing was billed. */
+const NEVER_RAN: ReadonlySet<SignalFailureKind> = new Set([
+  "blocked",
+  "missing-credential",
+  "rate-limited",
+]);
+
+/**
+ * Told once per run Apify may have billed. `rows` is every row it returned,
+ * including the sold, repeated and unreadable ones, because it bills them all.
+ * Null when it did not say: a run that timed out may still have been billed.
+ */
+export type OnFlippaRun = (rows: number | null) => void;
+
 export function createFlippaAdapter({
   apifyToken,
   fetchImpl,
+  onRun,
 }: {
   apifyToken: string | undefined;
   fetchImpl: typeof fetch;
+  onRun?: OnFlippaRun;
 }): ListingAdapter {
   return async ({ plan, abortSignal }) => {
     const token = apifyToken?.trim();
@@ -161,17 +181,26 @@ export function createFlippaAdapter({
       statusFailures: STATUS_FAILURES,
     });
     if (!reply.ok) {
+      if (!NEVER_RAN.has(reply.failure.kind)) {
+        onRun?.(null);
+      }
       return sourceFailure(SOURCE_ID, reply.failure);
     }
     const parsed = ReplySchema.safeParse(reply.body);
-    const listings = parsed.success ? readItems(parsed.data, readItem) : null;
-    return listings
-      ? {
-          ok: true,
-          sourceId: SOURCE_ID,
-          listings: uniqueById(listings),
-          note: null,
-        }
-      : sourceFailure(SOURCE_ID, unreadableReply(SOURCE_ID));
+    onRun?.(parsed.success ? parsed.data.length : null);
+    const read = parsed.success ? readItems(parsed.data, readItem) : null;
+    if (!(parsed.success && read)) {
+      return sourceFailure(SOURCE_ID, unreadableReply(SOURCE_ID));
+    }
+    return {
+      ok: true,
+      sourceId: SOURCE_ID,
+      listings: uniqueById(read.listings),
+      note: noteOf(
+        parsed.data.length >= MAX_RESULTS &&
+          `Only the first ${MAX_RESULTS} Flippa results were read, for all search words together.`,
+        unreadableSentence(read.unreadable)
+      ),
+    };
   };
 }

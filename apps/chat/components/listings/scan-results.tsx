@@ -32,9 +32,14 @@ const FIT_GROUP: Record<Fit, { title: string; meaning: string }> = {
   },
 };
 
+/** Formatted on the server, so it names the zone: it may not be the reader's. */
 const SCANNED_AT = new Intl.DateTimeFormat("en-US", {
-  dateStyle: "medium",
-  timeStyle: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  month: "short",
+  timeZoneName: "short",
+  year: "numeric",
 });
 
 const NAMES = new Intl.ListFormat("en-US", { type: "conjunction" });

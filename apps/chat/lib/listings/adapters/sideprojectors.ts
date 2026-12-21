@@ -7,6 +7,7 @@ import {
   searchInTurn,
   type TermResult,
   toListing,
+  unanswered,
   unreadableReply,
 } from "./shared";
 
@@ -18,7 +19,8 @@ import {
 const SOURCE_ID = "sideprojectors";
 const MCP_URL = "https://www.sideprojectors.com/mcp";
 const MAX_KEYWORDS = 5;
-const RESULTS_PER_KEYWORD = 10;
+/** The most its tool gives at once. */
+const RESULTS_PER_KEYWORD = 20;
 const PAUSE_MS = 500;
 /** "$75,000 USD". A bare "$" could be any dollar, so the code is required. */
 const USD_PRICE = /^\$\s?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s?USD$/;
@@ -34,7 +36,10 @@ const ReplySchema = z.object({
 });
 
 /** The tool's answer, itself JSON inside the first content part's text. */
-const AnswerSchema = z.object({ projects: z.array(z.unknown()) });
+const AnswerSchema = z.object({
+  projects: z.array(z.unknown()),
+  has_more: z.boolean().optional(),
+});
 
 /** `maker` is left out on purpose: no seller is ever read. */
 const ProjectSchema = z.object({
@@ -90,23 +95,20 @@ function parseAnswer(text: string | undefined): unknown {
 function readReply(body: unknown): TermResult {
   const reply = ReplySchema.safeParse(body);
   if (reply.success && (reply.data.error || reply.data.result?.isError)) {
-    return {
-      listings: null,
-      failure: {
-        kind: "unavailable",
-        detail: "SideProjectors reported an error instead of results.",
-      },
-    };
+    return unanswered({
+      kind: "unavailable",
+      detail: "SideProjectors reported an error instead of results.",
+    });
   }
   const answer = AnswerSchema.safeParse(
     parseAnswer(reply.data?.result?.content[0]?.text)
   );
-  const listings = answer.success
+  const read = answer.success
     ? readItems(answer.data.projects, readItem)
     : null;
-  return listings
-    ? { listings, failure: null }
-    : { listings: null, failure: unreadableReply(SOURCE_ID) };
+  return answer.success && read
+    ? { read, hasMore: answer.data.has_more === true, failure: null }
+    : unanswered(unreadableReply(SOURCE_ID));
 }
 
 export function createSideProjectorsAdapter({
@@ -148,9 +150,7 @@ export function createSideProjectorsAdapter({
           fetchImpl,
           abortSignal,
         });
-        return reply.ok
-          ? readReply(reply.body)
-          : { listings: null, failure: reply.failure };
+        return reply.ok ? readReply(reply.body) : unanswered(reply.failure);
       },
     });
 }

@@ -18,10 +18,11 @@ const IDEA_FACT_KEYS = [
 
 const LAST_PARTIAL_WORD = /\s+\S*$/;
 /**
- * The labels the interviewer puts on a claim (`prompts/persona/honesty-protocol.md`). They say how
- * well it is known, not what the business is.
+ * The four labels the interviewer puts on a claim
+ * (`prompts/persona/honesty-protocol.md`). They say how well it is known, not
+ * what the business is.
  */
-const CLAIM_LABEL = /\[(?:Data|Estimate|Assumption)\]\s*/g;
+const CLAIM_LABEL = /\[(?:Data|Estimate|Assumption|Opinion)\]\s*/g;
 
 /**
  * PURE. The search text a project's page starts with, one fact per line, for

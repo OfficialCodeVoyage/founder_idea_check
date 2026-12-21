@@ -53,7 +53,7 @@ export const ListingSchema = z.object({
   annualProfitUsd: z.number().nullable(),
   /** True only when the marketplace says it checked the revenue itself. */
   revenueVerified: z.boolean(),
-  /** True when the yearly figures are last month times twelve. */
+  /** True when the yearly figures are monthly ones times twelve. */
   figuresAnnualised: z.boolean(),
   /** ISO date the listing went up, or null when not stated. */
   listedAt: z.string().nullable(),
@@ -115,7 +115,10 @@ export type TrustMrrCategory = (typeof TRUSTMRR_CATEGORIES)[number];
 
 /** What an adapter is told to look for. Built once per scan, by `./plan.ts`. */
 export type ListingPlan = {
-  /** 1 to 5 single words a listing in this market would use ("hotel"). */
+  /**
+   * 1 to 5 words a listing in this market would use ("hotel"). A market named
+   * by two or three words is one of them ("real estate").
+   */
   keywords: readonly string[];
   /** 1 to 4 short phrases for a marketplace with real text search. */
   phrases: readonly string[];

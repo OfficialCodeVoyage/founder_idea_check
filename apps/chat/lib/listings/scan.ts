@@ -180,14 +180,24 @@ async function askSource({
   graceMs: number;
   onProblem: ListingScanDeps["onProblem"];
 }): Promise<Reading> {
+  let limit: AbortSignal | undefined;
   try {
     const outcome = await withTimeLimit({
       limitMs,
       graceMs,
-      run: (abortSignal) => adapter({ plan, abortSignal }),
+      run: (abortSignal) => {
+        limit = abortSignal;
+        return adapter({ plan, abortSignal });
+      },
     });
     if (!outcome.ok) {
-      return { sourceId, state: "failed", note: outcome.failure.detail };
+      return {
+        sourceId,
+        state: "failed",
+        // An adapter that obeys the limit says it "was stopped", which reads as
+        // if the founder had done it.
+        note: limit?.aborted ? tooSlowNote(sourceId) : outcome.failure.detail,
+      };
     }
 
     const readable = new Map<string, Listing>();

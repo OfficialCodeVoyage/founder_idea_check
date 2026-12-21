@@ -277,7 +277,7 @@ bun run lint
 - `cd apps/chat && bun run eval:gate` runs the gate calibration against the real judge: about 24 calls on the judge
   model, `claude-opus-5-5` at effort `high`. Run it deliberately, never as a habit.
 - The app also records an estimate of each account's spend in `UserCredit.credits`, in cents. A new user starts at 50,
-  and every turn, title, post-turn pass and simulation subtracts its estimated cost (`lib/db/credits.ts::deductCredits`).
+  and every turn, title, post-turn pass, simulation and listing search subtracts its estimated cost (`lib/db/credits.ts::deductCredits`).
   It is a meter, never a limit: nothing reads it to refuse anything, it goes negative, and the UI does not show it. The
   row is created by the first charge (or `db:seed`). Read it with
   `docker exec ic-pg psql -U postgres -d ideacheck -c 'select "userId", credits from "UserCredit";'`.

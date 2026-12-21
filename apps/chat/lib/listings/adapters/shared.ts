@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { SignalFailureKind } from "@/lib/signals/types";
 import type { HttpFailure } from "../http";
+import { unreadableNote } from "../lane-notes";
 import { LISTING_SOURCES } from "../sources";
 import {
   type Listing,
@@ -107,23 +108,36 @@ export function toListing(
 /** A listing, a business that is no longer for sale, or (null) unreadable. */
 export type ItemReading = Listing | "not-for-sale" | null;
 
+/** What one reply held. */
+export type ItemsRead = {
+  listings: Listing[];
+  /** The items that could not be read, as text, so a repeat counts once. */
+  unreadable: string[];
+};
+
 /**
- * PURE. Reads a reply item by item, so one odd item is skipped. Null when the
- * reply had items and not one could be read: the site changed its shape, and
- * that must not look like an empty market.
+ * PURE. Reads a reply item by item, so one odd item is skipped and counted.
+ * Null when some items could not be read and no listing was: the site changed
+ * its shape, and that must not look like an empty market, not even when a sold
+ * business beside them was still readable.
  */
 export function readItems(
   items: readonly unknown[],
   read: (item: unknown) => ItemReading
-): Listing[] | null {
-  const readings = items.map(read);
-  if (readings.length > 0 && readings.every((reading) => reading === null)) {
-    return null;
+): ItemsRead | null {
+  const listings: Listing[] = [];
+  const unreadable: string[] = [];
+  for (const item of items) {
+    const reading = read(item);
+    if (reading === null) {
+      unreadable.push(JSON.stringify(item) ?? "");
+    } else if (reading !== "not-for-sale") {
+      listings.push(reading);
+    }
   }
-  return readings.filter(
-    (reading): reading is Listing =>
-      reading !== null && reading !== "not-for-sale"
-  );
+  return unreadable.length > 0 && listings.length === 0
+    ? null
+    : { listings, unreadable };
 }
 
 export function uniqueById(listings: readonly Listing[]): Listing[] {
@@ -195,16 +209,38 @@ const LIST_FORMAT = new Intl.ListFormat("en-US");
 /** How one search word, phrase or category went. */
 export type TermResult = {
   /** Null when no request for it was answered. */
-  listings: Listing[] | null;
+  read: ItemsRead | null;
+  /** The marketplace had more for it than was read. */
+  hasMore: boolean;
   failure: HttpFailure | null;
 };
+
+export function unanswered(failure: HttpFailure): TermResult {
+  return { read: null, hasMore: false, failure };
+}
+
+/** PURE. The sentences that are true, as one note, or null for none. */
+export function noteOf(
+  ...sentences: readonly (string | false | null)[]
+): string | null {
+  return sentences.filter(Boolean).join(" ") || null;
+}
+
+/** PURE. How many items could not be read, or null when all could. */
+export function unreadableSentence(
+  unreadable: readonly string[]
+): string | null {
+  const count = new Set(unreadable).size;
+  return count > 0 ? unreadableNote(count) : null;
+}
 
 /**
  * Searches a marketplace one term after another, never in parallel: these are
  * other people's rate limits.
  *
  * One answered request makes the outcome `ok`, with `note` naming the terms
- * that were not (fully) searched. None answered is the failure itself.
+ * that were not (fully) searched, or had more results than were read. None
+ * answered is the failure itself.
  */
 export async function searchInTurn<Term>({
   sourceId,
@@ -221,7 +257,9 @@ export async function searchInTurn<Term>({
   pauseMs?: number;
 }): Promise<ListingFetchOutcome> {
   const found: Listing[] = [];
+  const unreadable: string[] = [];
   const missed: string[] = [];
+  const cut: string[] = [];
   let answered = false;
   let failure: HttpFailure | null = null;
 
@@ -235,9 +273,13 @@ export async function searchInTurn<Term>({
       await sleep(pauseMs);
     }
     const result = await search(term);
-    if (result.listings) {
+    if (result.read) {
       answered = true;
-      found.push(...result.listings);
+      found.push(...result.read.listings);
+      unreadable.push(...result.read.unreadable);
+    }
+    if (result.hasMore) {
+      cut.push(label(term));
     }
     if (result.failure) {
       failure = result.failure;
@@ -259,8 +301,12 @@ export async function searchInTurn<Term>({
     ok: true,
     sourceId,
     listings: uniqueById(found),
-    note: failure
-      ? `${site} was not fully searched for ${LIST_FORMAT.format(missed)} because ${MISSED_BECAUSE[failure.kind]}.`
-      : null,
+    note: noteOf(
+      failure !== null &&
+        `${site} was not fully searched for ${LIST_FORMAT.format(missed)} because ${MISSED_BECAUSE[failure.kind]}.`,
+      cut.length > 0 &&
+        `${site} has more results for ${LIST_FORMAT.format(cut)} than IdeaGate reads, so only the first ones were compared.`,
+      unreadableSentence(unreadable)
+    ),
   };
 }

@@ -16,7 +16,6 @@ import { currentListingDeployment } from "@/lib/listings/deployment";
 import { createListingModelCalls } from "@/lib/listings/model-adapter";
 import { type ListingScanOutcome, runListingScan } from "@/lib/listings/scan";
 import {
-  type ListingAdapter,
   type ListingSearch,
   MAX_LISTING_SEARCH_CHARS,
 } from "@/lib/listings/types";
@@ -74,30 +73,30 @@ const SearchRequestSchema = z.object({
 });
 
 /**
- * What one Flippa listing costs on the operator's own Apify account, in cents.
- * An estimate from the scraper's list price: Apify bills the account itself, and
- * nothing in its answer says how much.
+ * What one Flippa row costs on the operator's own Apify account, in cents, for
+ * an account without a discount. An estimate from the scraper's price list:
+ * Apify bills the account itself, and nothing in its answer says how much.
  */
-const FLIPPA_CENTS_PER_LISTING = 0.05;
+const FLIPPA_CENTS_PER_ROW = 0.06;
+/** The run's own ceiling (`maxTotalChargeUsd` in `adapters/flippa.ts`). */
+const FLIPPA_MAX_CENTS = 10;
 
 /**
- * Records the scraper's cost where the listings arrive, not from the finished
- * scan: they were paid for even if a later step fails.
+ * Records the scraper's cost where the run ends, not from the finished scan: it
+ * was paid for even if nothing in it could be read. A run that never said how
+ * many rows it had is booked at the ceiling, because too much is the safer
+ * mistake in a spend record.
  */
-function recordingFlippaCost(
-  adapter: ListingAdapter,
-  cost: CostAccumulator
-): ListingAdapter {
-  return async (args) => {
-    const outcome = await adapter(args);
-    if (outcome.ok) {
-      cost.addAPICost(
-        "flippa-scraper",
-        outcome.listings.length * FLIPPA_CENTS_PER_LISTING
-      );
-    }
-    return outcome;
-  };
+function recordFlippaRun(cost: CostAccumulator, rows: number | null) {
+  if (rows === null) {
+    log.warn("A Flippa run gave no row count; booked at its cost ceiling");
+  }
+  cost.addAPICost(
+    "flippa-scraper",
+    rows === null
+      ? FLIPPA_MAX_CENTS
+      : Math.min(rows * FLIPPA_CENTS_PER_ROW, FLIPPA_MAX_CENTS)
+  );
 }
 
 /**
@@ -156,6 +155,7 @@ async function scanAndCharge(
       acquire: env.ACQUIRE_API_KEY,
       apify: env.APIFY_TOKEN,
     },
+    onFlippaRun: (rows) => recordFlippaRun(cost, rows),
   });
 
   let outcome: ListingScanOutcome;
@@ -163,10 +163,7 @@ async function scanAndCharge(
   try {
     outcome = await runListingScan(
       {
-        adapters: {
-          ...adapters,
-          flippa: recordingFlippaCost(adapters.flippa, cost),
-        },
+        adapters,
         ...createListingModelCalls({
           getModel: () => getLanguageModel(modelId, "listings"),
           onUsage: chargeUsageTo(cost, modelId),

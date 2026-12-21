@@ -8,6 +8,7 @@ import {
   readItems,
   searchInTurn,
   toListing,
+  unanswered,
   unreadableReply,
 } from "./shared";
 
@@ -30,7 +31,10 @@ const ItemSchema = z.object({
   totalProfitAnnual: z.number().nullable(),
 });
 
-const ReplySchema = z.object({ results: z.array(z.unknown()) });
+const ReplySchema = z.object({
+  results: z.array(z.unknown()),
+  total: z.number().optional(),
+});
 
 function readItem(item: unknown): ItemReading {
   const parsed = ItemSchema.safeParse(item);
@@ -74,10 +78,16 @@ export function createAcquireAdapter({
     if (!key) {
       return Promise.resolve(missingKey(SOURCE_ID, "ACQUIRE_API_KEY"));
     }
-    const filters =
-      plan.maxPriceUsd === null
-        ? {}
-        : { filters: { askingPrice: { max: plan.maxPriceUsd } } };
+    // Asked for here and not only checked afterwards: a phrase returns its
+    // first results only, and those could all be outside the limits.
+    const filters = {
+      ...(plan.maxPriceUsd !== null && {
+        askingPrice: { max: plan.maxPriceUsd },
+      }),
+      ...(plan.minAnnualProfitUsd !== null && {
+        profit: { min: plan.minAnnualProfitUsd },
+      }),
+    };
     return searchInTurn({
       sourceId: SOURCE_ID,
       terms: plan.phrases.slice(0, MAX_PHRASES),
@@ -95,7 +105,7 @@ export function createAcquireAdapter({
             body: JSON.stringify({
               query: phrase,
               take: RESULTS_PER_PHRASE,
-              ...filters,
+              ...(Object.keys(filters).length > 0 && { filters }),
             }),
           },
           fetchImpl,
@@ -103,15 +113,17 @@ export function createAcquireAdapter({
           statusFailures: accountRefusals("Acquire.com", "ACQUIRE_API_KEY"),
         });
         if (!reply.ok) {
-          return { listings: null, failure: reply.failure };
+          return unanswered(reply.failure);
         }
         const parsed = ReplySchema.safeParse(reply.body);
-        const listings = parsed.success
+        const read = parsed.success
           ? readItems(parsed.data.results, readItem)
           : null;
-        return listings
-          ? { listings, failure: null }
-          : { listings: null, failure: unreadableReply(SOURCE_ID) };
+        if (!(parsed.success && read)) {
+          return unanswered(unreadableReply(SOURCE_ID));
+        }
+        const { results, total = 0 } = parsed.data;
+        return { read, hasMore: total > results.length, failure: null };
       },
     });
   };

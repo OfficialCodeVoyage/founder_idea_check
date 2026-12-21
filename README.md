@@ -77,7 +77,7 @@ what comes back as leads to follow up, not as proof. The sources, their defaults
 
 You need [Bun](https://bun.sh) 1.3.14 or newer, Node.js 22 or newer, Docker with Compose v2, and two API keys, each on
 an account with billing enabled: an [Anthropic API key](https://platform.claude.com/settings/keys) for the chat, the
-gate's judge, fact extraction, titles and research, and an [OpenAI API key](https://platform.openai.com/api-keys) for
+gate's judge, fact extraction, titles, research and listing searches, and an [OpenAI API key](https://platform.openai.com/api-keys) for
 the fact embeddings and the research service's persona simulation. The scripts are written for bash, so use macOS or
 Linux, or WSL 2 on Windows.
 

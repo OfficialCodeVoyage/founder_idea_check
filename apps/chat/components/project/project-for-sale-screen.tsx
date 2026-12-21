@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
+import { z } from "zod";
 import {
   ForSaleHeader,
   ForSaleSkeleton,
@@ -48,7 +49,9 @@ async function ProjectForSaleContent({
     redirect("/");
   }
 
-  const project = await getProjectById({ id: projectId });
+  // An id that is no uuid names no project, and Postgres throws on it.
+  const id = z.uuid().safeParse(projectId);
+  const project = id.success ? await getProjectById({ id: id.data }) : null;
   // "No such project" and "not yours" are the same answer on purpose.
   if (!project || project.userId !== session.user.id) {
     notFound();

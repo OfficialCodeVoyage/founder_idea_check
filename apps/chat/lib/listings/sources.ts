@@ -26,6 +26,11 @@ export type ListingSourceDescriptor = ProviderDescriptor<ListingSourceId> & {
    * way to get a `ModelSafeListing`, so the answer is enforced by the compiler.
    */
   mayReachModel: boolean;
+  /**
+   * Is a listing's title the business's name? Elsewhere it is a sales headline,
+   * often with the revenue in it ("$16.9K Per Month Subscription Business").
+   */
+  titleIsName: boolean;
   /** Listing links are accepted only on this host (or a subdomain of it). */
   host: string;
 };
@@ -41,6 +46,7 @@ export const LISTING_SOURCES: Readonly<
     enabledInSelfHost: true,
     requiredCredentials: [],
     mayReachModel: true,
+    titleIsName: false,
     gateReason:
       "Official Marketplace API, no key. Its documentation invites other sites to show the listings and asks for at most one request a second.",
   },
@@ -52,6 +58,7 @@ export const LISTING_SOURCES: Readonly<
     enabledInSelfHost: true,
     requiredCredentials: [],
     mayReachModel: true,
+    titleIsName: true,
     gateReason:
       "Official public, read-only MCP server, offered to AI agents without an account.",
   },
@@ -65,6 +72,7 @@ export const LISTING_SOURCES: Readonly<
     // Its API policy (terms section 9.3) forbids using API data to "ground" an
     // AI model or fill a recommendation system without written permission.
     mayReachModel: false,
+    titleIsName: true,
     gateReason:
       "Official API with your own key. TrustMRR allows private research with it, and forbids showing the data in a product for other people without written permission.",
   },
@@ -76,6 +84,7 @@ export const LISTING_SOURCES: Readonly<
     enabledInSelfHost: true,
     requiredCredentials: ["ACQUIRE_API_KEY"],
     mayReachModel: true,
+    titleIsName: false,
     gateReason:
       "Official API with your own key, which needs a paid Acquire.com buyer plan. The key is personal, so it cannot serve other people.",
   },
@@ -87,6 +96,7 @@ export const LISTING_SOURCES: Readonly<
     enabledInSelfHost: true,
     requiredCredentials: ["APIFY_TOKEN"],
     mayReachModel: true,
+    titleIsName: false,
     gateReason:
       "Flippa has no open API and its terms forbid automated reading. This uses a paid third-party scraper on your own Apify account, at your own risk.",
   },

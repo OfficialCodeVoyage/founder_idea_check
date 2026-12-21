@@ -1,14 +1,10 @@
 import { z } from "zod";
-import { fetchJson } from "../http";
-import type {
-  Listing,
-  ListingAdapter,
-  ListingPlan,
-  TrustMrrCategory,
-} from "../types";
+import { fetchJson, type HttpFailure } from "../http";
+import type { ListingAdapter, ListingPlan, TrustMrrCategory } from "../types";
 import {
   accountRefusals,
   type ItemReading,
+  type ItemsRead,
   missingKey,
   readItems,
   searchInTurn,
@@ -119,8 +115,15 @@ async function searchCategory({
   fetchImpl: typeof fetch;
   abortSignal?: AbortSignal;
 }): Promise<TermResult> {
-  let listings: Listing[] | null = null;
-  for (let page = 1; page <= MAX_PAGES; page += 1) {
+  const read: ItemsRead = { listings: [], unreadable: [] };
+  // What came before is kept; a first page that failed is no answer at all.
+  const stoppedAt = (page: number, failure: HttpFailure): TermResult => ({
+    read: page > 1 ? read : null,
+    hasMore: false,
+    failure,
+  });
+  let hasMore = true;
+  for (let page = 1; hasMore && page <= MAX_PAGES; page += 1) {
     // Each page says whether there is another, and they limit requests per minute.
     const reply = await fetchJson({
       site: "TrustMRR",
@@ -131,19 +134,18 @@ async function searchCategory({
       statusFailures: accountRefusals("TrustMRR", "TRUSTMRR_API_KEY"),
     });
     if (!reply.ok) {
-      return { listings, failure: reply.failure };
+      return stoppedAt(page, reply.failure);
     }
     const parsed = ReplySchema.safeParse(reply.body);
     const found = parsed.success ? readItems(parsed.data.data, readItem) : null;
     if (!(parsed.success && found)) {
-      return { listings, failure: unreadableReply(SOURCE_ID) };
+      return stoppedAt(page, unreadableReply(SOURCE_ID));
     }
-    listings = [...(listings ?? []), ...found];
-    if (!parsed.data.meta.hasMore) {
-      break;
-    }
+    read.listings.push(...found.listings);
+    read.unreadable.push(...found.unreadable);
+    ({ hasMore } = parsed.data.meta);
   }
-  return { listings, failure: null };
+  return { read, hasMore, failure: null };
 }
 
 export function createTrustMrrAdapter({

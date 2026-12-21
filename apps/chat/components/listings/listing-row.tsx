@@ -100,7 +100,7 @@ function Dollars({
 function ListingFigures({ listing }: { listing: MatchedListing }) {
   const multiple = priceMultiple(listing);
   // Said under the figures it changes, and never under "Not stated".
-  const annualised = listing.figuresAnnualised ? ["last month × 12"] : [];
+  const annualised = listing.figuresAnnualised ? ["monthly × 12"] : [];
   const revenueNotes = [
     ...(listing.revenueVerified ? ["Verified revenue"] : []),
     ...annualised,
@@ -166,7 +166,7 @@ function TestBusiness({ listing }: { listing: MatchedListing }) {
       </p>
     );
   }
-  return <TestBusinessButton title={listing.title} url={listing.url} />;
+  return <TestBusinessButton listing={listing} />;
 }
 
 export function ListingRow({

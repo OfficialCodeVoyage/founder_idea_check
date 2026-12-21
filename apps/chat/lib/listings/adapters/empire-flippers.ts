@@ -4,11 +4,14 @@ import { fetchJson, type HttpFailure } from "../http";
 import type { Listing, ListingAdapter, ListingFetchOutcome } from "../types";
 import {
   type ItemReading,
+  type ItemsRead,
+  noteOf,
   readItems,
   sourceFailure,
   toListing,
   uniqueById,
   unreadableReply,
+  unreadableSentence,
 } from "./shared";
 
 /**
@@ -75,7 +78,7 @@ function readItem(item: unknown): ItemReading {
 }
 
 type Page =
-  | { ok: true; listings: Listing[]; count: number; pages: number }
+  | { ok: true; read: ItemsRead; count: number; pages: number }
   | { ok: false; failure: HttpFailure };
 
 // Module memory, so every scan in this process shares one list, one fetch and
@@ -96,20 +99,21 @@ async function fetchPage(page: number, fetchImpl: typeof fetch): Promise<Page> {
     return reply;
   }
   const parsed = ReplySchema.safeParse(reply.body);
-  const listings = parsed.success
+  const read = parsed.success
     ? readItems(parsed.data.data.listings, readItem)
     : null;
-  if (!(parsed.success && listings)) {
+  if (!(parsed.success && read)) {
     return { ok: false, failure: unreadableReply(SOURCE_ID) };
   }
   const { count, pages } = parsed.data.data;
-  return { ok: true, listings, count, pages };
+  return { ok: true, read, count, pages };
 }
 
 async function fetchList(
   fetchImpl: typeof fetch
 ): Promise<ListingFetchOutcome> {
   const listings: Listing[] = [];
+  const unreadable: string[] = [];
   let pages = 1;
   let count = 0;
   for (let page = 1; page <= Math.min(pages, MAX_PAGES); page += 1) {
@@ -124,10 +128,14 @@ async function fetchList(
         ok: true,
         sourceId: SOURCE_ID,
         listings: uniqueById(listings),
-        note: `Only the first ${(page - 1) * PAGE_SIZE} of ${count} Empire Flippers listings were searched, because a later page could not be fetched.`,
+        note: noteOf(
+          `Only the first ${(page - 1) * PAGE_SIZE} of ${count} Empire Flippers listings were searched, because a later page could not be fetched.`,
+          unreadableSentence(unreadable)
+        ),
       };
     }
-    listings.push(...reply.listings);
+    listings.push(...reply.read.listings);
+    unreadable.push(...reply.read.unreadable);
     ({ pages, count } = reply);
   }
 
@@ -135,10 +143,11 @@ async function fetchList(
     ok: true,
     sourceId: SOURCE_ID,
     listings: uniqueById(listings),
-    note:
-      pages > MAX_PAGES
-        ? `Only the first ${MAX_PAGES * PAGE_SIZE} of ${count} Empire Flippers listings were searched.`
-        : null,
+    note: noteOf(
+      pages > MAX_PAGES &&
+        `Only the first ${MAX_PAGES * PAGE_SIZE} of ${count} Empire Flippers listings were searched.`,
+      unreadableSentence(unreadable)
+    ),
   };
   cached = { until: Date.now() + CACHE_MS, outcome };
   return outcome;

@@ -328,6 +328,16 @@ The judge reads the whole project transcript, so a decline caused by one early m
 `lib/credits/format-credit-balance.ts` and its test are unused since the balance display was removed. `scripts/test-integrity.sh` fails a deleted test file unless the pull request carries the `test-removal-approved` label.
 **Clearing condition:** both files are deleted in a pull request that carries that label.
 
+### SWEEP-F52 — A malformed project id shows an error page on the project screens instead of "not found"
+**Raised:** 2026-12-21, `feat/listings-261221`, code review. **Status:** OPEN (low)
+`components/project/project-facts-screen.tsx`, `project-phases-screen.tsx` and `project-simulation-screen.tsx` pass the address's id straight to `lib/db/queries.ts::getProjectById`, and Postgres throws on an id that is no uuid. The For sale screen checks it first.
+**Clearing condition:** those screens answer a malformed id as they answer an unknown one, or `getProjectById` does it for every caller.
+
+### SWEEP-F53 — A phone cannot open the menu from the older project screens
+**Raised:** 2026-12-21, `feat/listings-261221`, while building the For sale screens. **Status:** OPEN (medium)
+Facts, Phases, Canvas and Simulation have no `SidebarTrigger`, and below the sidebar's breakpoint the sidebar is a drawer, so the only way out is the browser's back button. They also stop 52px short of the window. `components/listings/for-sale-frame.tsx::ForSaleHeader` shows the button that is missing.
+**Clearing condition:** the four screens have the menu button on a phone and use the full height.
+
 <!-- Entry shape:
 ### SWEEP-F1 — <one-line title>
 **Raised:** YYYY-MM-DD, <branch / context>. **Status:** OPEN

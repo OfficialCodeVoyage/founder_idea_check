@@ -42,9 +42,9 @@ export type GateOutcome =
  * refusal interpolates the specific failing thing into `reason` at the point of
  * decision.
  */
-export function decideProviderGate(
-  descriptor: ProviderDescriptor,
-  mode: DeploymentMode
+export function decideProviderGate<Id extends string = SignalSourceId>(
+  descriptor: ProviderDescriptor<Id>,
+  mode: DeploymentMode<Id>
 ): GateOutcome {
   // 1. The mode-specific bar. This is the legal gate and it is not overridable
   //    by the operator toggle: `operatorEnabled` is a request to turn on

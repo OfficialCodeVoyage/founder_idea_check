@@ -257,27 +257,49 @@ export function describeUnknownSourceIds(
 export function parseOperatorEnabledSources(
   raw: string | undefined
 ): OperatorSourceRequest {
+  return parseSourceIdList({
+    raw,
+    defaults: DEFAULT_ENABLED_SOURCE_IDS,
+    find: (id) => findProvider(id)?.id ?? null,
+  });
+}
+
+/**
+ * PURE. The list rules above for any id union: `lib/listings/sources.ts` reads
+ * `LISTING_ENABLED_SOURCES` with them too, so the two variables cannot come to
+ * treat a typo or a blank differently.
+ */
+export function parseSourceIdList<Id extends string>({
+  raw,
+  defaults,
+  find,
+}: {
+  raw: string | undefined;
+  defaults: readonly Id[];
+  /** The id when it names a real source, else null. Never a default. */
+  find: (id: string) => Id | null;
+}): { enabled: readonly Id[]; unknown: readonly string[] } {
   const trimmed = (raw ?? "").trim();
   if (trimmed.length === 0) {
-    return { enabled: [...DEFAULT_ENABLED_SOURCE_IDS], unknown: [] };
+    return { enabled: [...defaults], unknown: [] };
   }
 
-  const enabled: SignalSourceId[] = [];
+  const enabled: Id[] = [];
   const unknown: string[] = [];
   for (const part of trimmed.split(",")) {
-    const id = part.trim();
-    if (id.length === 0) {
+    const name = part.trim();
+    if (name.length === 0) {
       continue;
     }
-    const descriptor = findProvider(id);
-    if (descriptor === null) {
-      if (!unknown.includes(id)) {
-        unknown.push(id);
+    const id = find(name);
+    if (id === null) {
+      if (!unknown.includes(name)) {
+        unknown.push(name);
       }
       continue;
     }
-    if (!enabled.includes(descriptor.id)) {
-      enabled.push(descriptor.id);
+    if (!enabled.includes(id)) {
+      enabled.push(id);
     }
   }
   return { enabled, unknown };

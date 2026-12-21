@@ -168,6 +168,34 @@ export const serverEnvSchema = {
     .describe(
       "Shared secret for the research sidecar; required when the app reaches it over a network"
     ),
+  /**
+   * Businesses for sale (`lib/listings/sources.ts`). Unset means every
+   * marketplace with an official way in; Flippa is never in that default and
+   * has to be named here, because it is read through a paid scraper that
+   * Flippa's own terms forbid.
+   */
+  LISTING_ENABLED_SOURCES: z
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated marketplace ids for businesses for sale; unset means every one with an official API (all but flippa)"
+    ),
+  TRUSTMRR_API_KEY: z
+    .string()
+    .optional()
+    .describe("TrustMRR API key, for its businesses for sale"),
+  ACQUIRE_API_KEY: z
+    .string()
+    .optional()
+    .describe(
+      "Acquire.com API key (needs their paid Premium or Platinum buyer plan)"
+    ),
+  APIFY_TOKEN: z
+    .string()
+    .optional()
+    .describe(
+      "Apify token, used only for the Flippa scraper when LISTING_ENABLED_SOURCES names flippa"
+    ),
   MCP_ENCRYPTION_KEY: z
     .union([z.string().length(44), z.literal("")])
     .optional()

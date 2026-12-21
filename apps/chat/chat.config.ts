@@ -113,6 +113,8 @@ const config = defineConfig({
       // on `extract` in lib/config-schema.ts. Moving the fact extractor must
       // never be a side effect of changing how chats are named.
       extract: "claude-haiku-5-5",
+      // Matches businesses for sale to an idea (lib/listings/match.ts).
+      listings: "claude-haiku-5-5",
       pdf: "claude-sonnet-5-5",
       chatImageCompatible: "claude-haiku-5-5",
     },

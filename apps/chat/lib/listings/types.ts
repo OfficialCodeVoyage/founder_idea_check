@@ -197,6 +197,8 @@ export const ListingScanResultSchema = z.object({
   matchedBy: z.enum(["model", "words"]),
   lanes: z.array(ListingLaneSchema),
   listings: z.array(MatchedListingSchema),
+  /** Listings that fit and are not in `listings`, which is kept short. */
+  leftOff: z.number().int().nonnegative(),
 });
 
 export type ListingScanResult = z.infer<typeof ListingScanResultSchema>;

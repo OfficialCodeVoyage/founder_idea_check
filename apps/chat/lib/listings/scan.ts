@@ -1,6 +1,7 @@
 import type { DeploymentMode } from "@/lib/signals/types";
 import {
   brokenConnectionNote,
+  leftOffNote,
   offNote,
   tooSlowNote,
   unjudgedNote,
@@ -331,11 +332,14 @@ async function matchListings({
 function toLane({
   reading,
   shown,
+  leftOff,
   search,
   unjudged,
 }: {
   reading: Reading;
   shown: readonly MatchedListing[];
+  /** Listings that fit and are past `MAX_SHOWN_LISTINGS`. */
+  leftOff: readonly MatchedListing[];
   search: ListingSearch;
   unjudged: readonly Listing[];
 }): ListingLane {
@@ -354,6 +358,7 @@ function toLane({
   }
   const isHere = (listing: Listing) => listing.sourceId === sourceId;
   const unjudgedHere = unjudged.filter(isHere).length;
+  const leftOffHere = leftOff.filter(isHere).length;
   return {
     sourceId,
     label,
@@ -365,7 +370,8 @@ function toLane({
     ).length,
     note: joinNotes(
       reading.note,
-      unjudgedHere > 0 ? unjudgedNote(unjudgedHere) : null
+      unjudgedHere > 0 ? unjudgedNote(unjudgedHere) : null,
+      leftOffHere > 0 ? leftOffNote(leftOffHere) : null
     ),
   };
 }
@@ -411,6 +417,7 @@ export async function runListingScan(
           toLane({
             reading: offReading(sourceId),
             shown: [],
+            leftOff: [],
             search,
             unjudged: [],
           })
@@ -471,7 +478,9 @@ export async function runListingScan(
     onProblem: (error) => onProblem?.(error, { stage: "match" }),
   });
 
-  const shown = matched.sort(compareListings).slice(0, MAX_SHOWN_LISTINGS);
+  const ordered = matched.toSorted(compareListings);
+  const shown = ordered.slice(0, MAX_SHOWN_LISTINGS);
+  const leftOff = ordered.slice(MAX_SHOWN_LISTINGS);
   return {
     ok: true,
     result: {
@@ -482,6 +491,7 @@ export async function runListingScan(
         toLane({
           reading,
           shown,
+          leftOff,
           search,
           // With every call failed the whole scan says "words" once, so the
           // lanes do not each repeat it.

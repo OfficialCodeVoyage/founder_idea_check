@@ -78,3 +78,10 @@ export function unjudgedNote(count: number): string {
     ? "The AI could not check 1 of its listings, so that one is shown only if it mentions a search word."
     : `The AI could not check ${count} of its listings, so those are shown only if they mention a search word.`;
 }
+
+/** Said when the list is full, so a missing listing is not read as no match. */
+export function leftOffNote(count: number): string {
+  return count === 1
+    ? "1 more that fits was left out to keep the list short."
+    : `${count} more that fit were left out to keep the list short.`;
+}

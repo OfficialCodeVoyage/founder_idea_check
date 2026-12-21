@@ -338,6 +338,11 @@ The judge reads the whole project transcript, so a decline caused by one early m
 Facts, Phases, Canvas and Simulation have no `SidebarTrigger`, and below the sidebar's breakpoint the sidebar is a drawer, so the only way out is the browser's back button. They also stop 52px short of the window. `components/listings/for-sale-frame.tsx::ForSaleHeader` shows the button that is missing.
 **Clearing condition:** the four screens have the menu button on a phone and use the full height.
 
+### SWEEP-F54 — `bun run build` empties the registry's `retrieve-url` item in the working tree
+**Raised:** 2026-12-21, `feat/listings-261221`, seen after the pre-push build. **Status:** OPEN (medium)
+`packages/registry/build.ts` rewrites `packages/registry/items/retrieve-url.json` with no files and no dependencies, because it finds no source for that tool. A `git add -A` after a build would commit the emptied item, and the CLI would then install a tool without code.
+**Clearing condition:** the build leaves the committed item as it is, or fails when an item has no source files.
+
 <!-- Entry shape:
 ### SWEEP-F1 — <one-line title>
 **Raised:** YYYY-MM-DD, <branch / context>. **Status:** OPEN

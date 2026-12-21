@@ -44,7 +44,7 @@ const config = defineConfig({
   policies: {
     privacy: {
       title: "Privacy Policy",
-      lastUpdated: "November 20, 2026",
+      lastUpdated: "December 21, 2026",
     },
     terms: {
       title: "Terms of Service",

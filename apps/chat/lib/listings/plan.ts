@@ -6,7 +6,7 @@ import {
   TRUSTMRR_CATEGORIES,
   type TrustMrrCategory,
 } from "./types";
-import { contentWords, pickSearchWords, wordsOf } from "./words";
+import { contentWords, pickSearchWords, withSpellings, wordsOf } from "./words";
 
 /**
  * FROM AN IDEA TO WHAT THE MARKETPLACES ARE ASKED. One model call.
@@ -75,7 +75,10 @@ function toPlan({
   return {
     keywords,
     // A marketplace with real text search is always given something to search.
-    phrases: phrases.length > 0 ? phrases : keywords.slice(0, MAX_PHRASES),
+    phrases:
+      phrases.length > 0
+        ? phrases
+        : withSpellings(keywords).slice(0, MAX_PHRASES),
     trustmrrCategories,
     maxPriceUsd: search.maxPriceUsd,
     minAnnualProfitUsd: search.minAnnualProfitUsd,

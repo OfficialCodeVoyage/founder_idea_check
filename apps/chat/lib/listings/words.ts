@@ -193,23 +193,24 @@ const VAGUE_WORDS: ReadonlySet<string> = new Set([
 
 /**
  * Words people also write as two, which the split below would leave as two that
- * mean something else ("no-code" is not "code"). Each in its two-part spelling.
+ * mean something else ("no-code" is not "code"). Each with the other spellings
+ * sellers use, because a marketplace's search finds only the one it is given.
  */
-const COMPOUNDS = [
-  "e-commerce",
-  "e-mail",
-  "no-code",
-  "low-code",
-  "no-show",
-  "co-working",
-  "non-profit",
-  "skin care",
-  "health care",
-  "child care",
-] as const;
+const COMPOUNDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["ecommerce", ["e-commerce"]],
+  ["email", ["e-mail"]],
+  ["nocode", ["no-code", "no code"]],
+  ["lowcode", ["low-code", "low code"]],
+  ["noshow", ["no-show", "no show"]],
+  ["coworking", ["co-working"]],
+  ["nonprofit", ["non-profit", "non profit"]],
+  ["skincare", ["skin care"]],
+  ["healthcare", ["health care"]],
+  ["childcare", ["child care"]],
+]);
 const JOINT = /[- ]/;
 const IN_TWO_PARTS = new RegExp(
-  `\\b(?:${COMPOUNDS.map((word) => word.replace(JOINT, "[- ]")).join("|")})(?=s?\\b)`,
+  `\\b(?:${[...COMPOUNDS.values()].map(([spelling]) => spelling.replace(JOINT, "[- ]")).join("|")})(?=s?\\b)`,
   "g"
 );
 
@@ -225,15 +226,26 @@ function plain(text: string): string {
     .replace(IN_TWO_PARTS, (word) => word.replace(JOINT, ""));
 }
 
-/**
- * PURE. Every spelling of a search word, for a marketplace whose own search
- * finds only the one it was given.
- */
-export function spellingsOf(word: string): string[] {
-  const inTwoParts = COMPOUNDS.find((compound) =>
-    wordForms(word).includes(compound.replace(JOINT, ""))
+/** PURE. The search words, then the other spellings of those that have any. */
+export function withSpellings(words: readonly string[]): string[] {
+  const others = words.flatMap((word) =>
+    wordForms(word).flatMap((form) => COMPOUNDS.get(form) ?? [])
   );
-  return inTwoParts ? [word, inTwoParts] : [word];
+  return [...words, ...others];
+}
+
+/**
+ * PURE. The halves of a compound that mean the same alone: a listing about "skin
+ * care" is found by "skin". Those written with a hyphen are left out, because
+ * "no-code" is not about code.
+ */
+function halvesOf(word: string): string[] {
+  return wordForms(word).flatMap((form) =>
+    (COMPOUNDS.get(form) ?? [])
+      .slice(0, 1)
+      .filter((spelling) => !spelling.includes("-"))
+      .flatMap((spelling) => spelling.split(JOINT))
+  );
 }
 
 /** PURE. Every word of a text, in any script, in order. */
@@ -313,7 +325,7 @@ export function pickSearchWords(
  * The small words a sentence cannot do without, in English and in the other
  * languages written in the same letters. A word that is also English ("die",
  * "met", "pour", "fur") or starts a name ("Los Angeles", "MIT", "OS") is in
- * neither list.
+ * neither list. Nor is one that names something here ("Jest", "EIN").
  */
 const ENGLISH_GLUE: ReadonlySet<string> = new Set(
   "the and to for that are with who their they an by from it is of".split(" ")
@@ -322,11 +334,11 @@ const OTHER_GLUE: ReadonlySet<string> = new Set(
   [
     "les une qui dans avec aux ils leurs", // French
     "el una para que por como sus", // Spanish
-    "der das und ein eine einen nicht ist auf wir", // German
-    "il gli che della sono nel", // Italian
+    "der das und eine einen nicht ist auf wir", // German
+    "il gli che della nel", // Italian
     "uma nao em sao", // Portuguese
     "het een voor niet zijn", // Dutch
-    "dla nie jest ktore oraz", // Polish
+    "dla nie ktore oraz", // Polish
   ]
     .join(" ")
     .split(" ")
@@ -335,7 +347,6 @@ const OTHER_GLUE: ReadonlySet<string> = new Set(
 const SMALL_WORDS: ReadonlySet<string> = new Set([
   ...ENGLISH_GLUE,
   ..."as at be in no on or our we your".split(" "),
-  ...OTHER_GLUE,
 ]);
 /** Asked for with its accent: without it, it is the English word "fur". */
 const GERMAN_FOR = /(?<!\p{L})für(?!\p{L})/giu;
@@ -366,7 +377,7 @@ export function contentWords(text: string, max: number): string[] {
   if (isInAnotherLanguage(text)) {
     return [];
   }
-  const words = tokenize(plain(text));
+  const words = tokenize(plain(text)).filter((word) => !OTHER_GLUE.has(word));
   const counts = new Map<string, number>();
   for (const word of words) {
     counts.set(word, (counts.get(word) ?? 0) + 1);
@@ -386,7 +397,10 @@ export function matchByWords(
   keywords: readonly string[]
 ): MatchedListing | null {
   const present = new Set(
-    wordsOf(`${listing.title} ${listing.summary}`).flatMap(wordForms)
+    wordsOf(`${listing.title} ${listing.summary}`).flatMap((word) => [
+      ...wordForms(word),
+      ...halvesOf(word),
+    ])
   );
   const mentioned = keywords.filter((keyword) =>
     wordForms(keyword).some((form) => present.has(form))

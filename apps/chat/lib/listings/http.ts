@@ -53,25 +53,29 @@ function describeStatus(status: number, site: string): HttpFailure {
   };
 }
 
-/** Node's names for a connection that never opened. */
-const NEVER_SENT_CODES: ReadonlySet<unknown> = new Set([
-  "EAI_AGAIN",
-  "ECONNREFUSED",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "ENOTFOUND",
-  "UND_ERR_CONNECT_TIMEOUT",
-]);
+/** Node's names for a connection that never opened, or was not trusted. */
+const NEVER_SENT_CODE =
+  /^(?:EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|UND_ERR_CONNECT_TIMEOUT|ERR_TLS_.*|.*CERT.*|UNABLE_TO_VERIFY_.*)$/;
 
 /** PURE. `fetch` throws a bare TypeError and puts the reason in its cause. */
 function wasNeverSent(error: unknown): boolean {
   const cause = error instanceof Error ? error.cause : null;
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    "code" in cause &&
-    NEVER_SENT_CODES.has(cause.code)
-  );
+  if (typeof cause !== "object" || cause === null) {
+    return false;
+  }
+  // Every address of the host was tried and none answered.
+  const noAddressAnswered = cause instanceof AggregateError;
+  const whileConnecting = "syscall" in cause && cause.syscall === "connect";
+  const code = "code" in cause ? String(cause.code) : "";
+  return noAddressAnswered || whileConnecting || NEVER_SENT_CODE.test(code);
+}
+
+/** Node's words for a value that cannot go in a header. */
+const NOT_A_HEADER_VALUE = /ByteString|header value/i;
+
+/** PURE. The request could not even be built: a key no header can carry. */
+function wasNeverBuilt(error: unknown): boolean {
+  return error instanceof TypeError && NOT_A_HEADER_VALUE.test(error.message);
 }
 
 /** NEVER THROWS. One JSON request: the parsed body, or why there is none. */
@@ -138,6 +142,17 @@ export async function fetchJson({
         failure: {
           kind: "unavailable",
           detail: `${site} did not answer in time.`,
+        },
+      };
+    }
+    if (status === null && wasNeverBuilt(error)) {
+      return {
+        ok: false,
+        status,
+        neverSent: true,
+        failure: {
+          kind: "missing-credential",
+          detail: `The request to ${site} could not be sent, so check its key for characters that do not belong in it, such as curly quotes.`,
         },
       };
     }

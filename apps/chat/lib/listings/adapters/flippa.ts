@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { fetchJson, type HttpFailure } from "../http";
 import type { ListingAdapter } from "../types";
-import { spellingsOf } from "../words";
+import { withSpellings } from "../words";
 import {
   type ItemReading,
   missingKey,
@@ -170,7 +170,7 @@ export function createFlippaAdapter({
     if (!token) {
       return missingKey(SOURCE_ID, "APIFY_TOKEN");
     }
-    const keywords = plan.keywords.flatMap(spellingsOf).slice(0, MAX_KEYWORDS);
+    const keywords = withSpellings(plan.keywords.slice(0, MAX_KEYWORDS));
     // With no search page the scraper browses everything, and still charges.
     if (keywords.length === 0) {
       return sourceFailure(SOURCE_ID, {

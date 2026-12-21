@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { fetchJson } from "../http";
 import type { ListingAdapter } from "../types";
-import { spellingsOf } from "../words";
+import { withSpellings } from "../words";
 import {
   type ItemReading,
   readItems,
@@ -127,7 +127,7 @@ export function createSideProjectorsAdapter({
   return ({ plan, abortSignal }) =>
     searchInTurn({
       sourceId: SOURCE_ID,
-      terms: plan.keywords.slice(0, MAX_KEYWORDS).flatMap(spellingsOf),
+      terms: withSpellings(plan.keywords.slice(0, MAX_KEYWORDS)),
       label: (keyword) => `"${keyword}"`,
       pauseMs: PAUSE_MS,
       search: async (keyword) => {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { fetchJson } from "../http";
 import type { ListingAdapter } from "../types";
+import { spellingsOf } from "../words";
 import {
   type ItemReading,
   readItems,
@@ -38,7 +39,7 @@ const ReplySchema = z.object({
 /** The tool's answer, itself JSON inside the first content part's text. */
 const AnswerSchema = z.object({
   projects: z.array(z.unknown()),
-  has_more: z.boolean().optional(),
+  has_more: z.boolean().nullish(),
 });
 
 /** `maker` is left out on purpose: no seller is ever read. */
@@ -106,9 +107,16 @@ function readReply(body: unknown): TermResult {
   const read = answer.success
     ? readItems(answer.data.projects, readItem)
     : null;
-  return answer.success && read
-    ? { read, hasMore: answer.data.has_more === true, failure: null }
-    : unanswered(unreadableReply(SOURCE_ID));
+  if (!(answer.success && read)) {
+    return unanswered(unreadableReply(SOURCE_ID));
+  }
+  const { has_more, projects } = answer.data;
+  return {
+    read,
+    // Not said: a full page is taken as a cut one.
+    hasMore: has_more ?? projects.length >= RESULTS_PER_KEYWORD,
+    failure: null,
+  };
 }
 
 export function createSideProjectorsAdapter({
@@ -119,7 +127,7 @@ export function createSideProjectorsAdapter({
   return ({ plan, abortSignal }) =>
     searchInTurn({
       sourceId: SOURCE_ID,
-      terms: plan.keywords.slice(0, MAX_KEYWORDS),
+      terms: plan.keywords.slice(0, MAX_KEYWORDS).flatMap(spellingsOf),
       label: (keyword) => `"${keyword}"`,
       pauseMs: PAUSE_MS,
       search: async (keyword) => {

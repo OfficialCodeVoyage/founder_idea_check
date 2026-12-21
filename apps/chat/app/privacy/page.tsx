@@ -106,10 +106,11 @@ export default function PrivacyPage() {
         Acquire.com when the operator adds a key, and Flippa, through the
         scraping service Apify, only when the operator turns it on. What each
         one receives depends on what it can search by: words, a category, your
-        highest price, or only a request for its list. Each one sees what it is
-        sent and the operator&apos;s IP address; for Flippa it is Apify that
-        sees them, and Apify runs the search. A service the operator holds a key
-        for also sees that the requests come from that account.
+        highest price, your lowest yearly profit, or only a request for its
+        list. Each one sees what it is sent and the operator&apos;s IP address;
+        for Flippa it is Apify that sees them, and Apify runs the search. A
+        service the operator holds a key for also sees that the requests come
+        from that account.
       </p>
       <p>
         To choose the search words and to compare what comes back with your

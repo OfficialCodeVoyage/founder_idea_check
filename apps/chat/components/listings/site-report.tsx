@@ -16,9 +16,9 @@ const STATE_TONE: Record<ListingLane["state"], string> = {
   searched: "text-state-met",
 };
 
-function countsOf(lane: ListingLane): string {
+function countsOf(lane: ListingLane, hasLimits: boolean): string {
   if (lane.found === 0) {
-    return "Nothing found.";
+    return hasLimits ? "Nothing found within your limits." : "Nothing found.";
   }
   const parts = [
     `${lane.found} found`,
@@ -35,7 +35,14 @@ function countsOf(lane: ListingLane): string {
  * thin result reads as "there is little for sale" when it can mean "two
  * marketplaces were not searched".
  */
-export function SiteReport({ lanes }: { lanes: readonly ListingLane[] }) {
+export function SiteReport({
+  hasLimits,
+  lanes,
+}: {
+  /** The founder set a price or profit limit. */
+  hasLimits: boolean;
+  lanes: readonly ListingLane[];
+}) {
   return (
     <section aria-labelledby={SITE_REPORT_ID}>
       <h2 className="scroll-mt-4 font-medium text-sm" id={SITE_REPORT_ID}>
@@ -58,7 +65,7 @@ export function SiteReport({ lanes }: { lanes: readonly ListingLane[] }) {
               {STATE_LABEL[lane.state]}
             </span>
             <span className="@2xl:col-span-1 col-span-2 break-words text-muted-foreground tabular-nums">
-              {lane.state === "searched" ? countsOf(lane) : null}
+              {lane.state === "searched" ? countsOf(lane, hasLimits) : null}
               {lane.state === "searched" && lane.note ? " " : null}
               {lane.note}
             </span>

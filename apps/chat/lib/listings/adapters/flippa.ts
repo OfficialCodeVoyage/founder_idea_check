@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { SignalFailureKind } from "@/lib/signals/types";
 import { fetchJson, type HttpFailure } from "../http";
 import type { ListingAdapter } from "../types";
 import {
@@ -121,12 +120,17 @@ function searchPageUrl(keyword: string, maxPriceUsd: number | null): string {
   return url.href;
 }
 
-/** Refusals that come before a run starts, so nothing was billed. */
-const NEVER_RAN: ReadonlySet<SignalFailureKind> = new Set([
-  "blocked",
-  "missing-credential",
-  "rate-limited",
-]);
+/** Apify's answers for a run that started and did not finish. */
+const FAILED_RUN_STATUSES: ReadonlySet<number> = new Set([400, 408]);
+/** Sooner than this, a broken connection cannot have been a run. */
+const MIN_RUN_MS = 3000;
+
+/** PURE. Whether a reply without rows may still be a run Apify bills. */
+function mayHaveRun(status: number | null, elapsedMs: number): boolean {
+  return status === null
+    ? elapsedMs >= MIN_RUN_MS
+    : (status >= 200 && status < 300) || FAILED_RUN_STATUSES.has(status);
+}
 
 /**
  * Told once per run Apify may have billed. `rows` is every row it returned,
@@ -158,6 +162,7 @@ export function createFlippaAdapter({
           "Flippa was not searched because there was nothing to search for.",
       });
     }
+    const startedAt = Date.now();
     const reply = await fetchJson({
       site: "Apify",
       url: RUN_URL,
@@ -181,7 +186,7 @@ export function createFlippaAdapter({
       statusFailures: STATUS_FAILURES,
     });
     if (!reply.ok) {
-      if (!NEVER_RAN.has(reply.failure.kind)) {
+      if (mayHaveRun(reply.status, Date.now() - startedAt)) {
         onRun?.(null);
       }
       return sourceFailure(SOURCE_ID, reply.failure);

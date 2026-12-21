@@ -330,8 +330,8 @@ The judge reads the whole project transcript, so a decline caused by one early m
 
 ### SWEEP-F52 — A malformed project id shows an error page on the project screens instead of "not found"
 **Raised:** 2026-12-21, `feat/listings-261221`, code review. **Status:** OPEN (low)
-`components/project/project-facts-screen.tsx`, `project-phases-screen.tsx` and `project-simulation-screen.tsx` pass the address's id straight to `lib/db/queries.ts::getProjectById`, and Postgres throws on an id that is no uuid. The For sale screen checks it first.
-**Clearing condition:** those screens answer a malformed id as they answer an unknown one, or `getProjectById` does it for every caller.
+`components/project/project-facts-screen.tsx`, `project-phases-screen.tsx` and `project-simulation-screen.tsx`, and the Canvas screen through `lib/project/canvas-data.ts::loadProjectCanvas`, pass the address's id straight to `lib/db/queries.ts::getProjectById`, and Postgres throws on an id that is no uuid. The For sale screen checks it first.
+**Clearing condition:** those four screens answer a malformed id as they answer an unknown one, or `getProjectById` does it for every caller.
 
 ### SWEEP-F53 — A phone cannot open the menu from the older project screens
 **Raised:** 2026-12-21, `feat/listings-261221`, while building the For sale screens. **Status:** OPEN (medium)

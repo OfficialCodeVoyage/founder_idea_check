@@ -100,7 +100,10 @@ function Dollars({
 function ListingFigures({ listing }: { listing: MatchedListing }) {
   const multiple = priceMultiple(listing);
   // Said under the figures it changes, and never under "Not stated".
-  const annualised = listing.figuresAnnualised ? ["monthly × 12"] : [];
+  // TrustMRR's month is the last one, which may not have been a usual one.
+  const basis =
+    listing.sourceId === "trustmrr" ? "last month × 12" : "monthly × 12";
+  const annualised = listing.figuresAnnualised ? [basis] : [];
   const revenueNotes = [
     ...(listing.revenueVerified ? ["Verified revenue"] : []),
     ...annualised,

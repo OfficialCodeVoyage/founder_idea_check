@@ -115,10 +115,7 @@ export type TrustMrrCategory = (typeof TRUSTMRR_CATEGORIES)[number];
 
 /** What an adapter is told to look for. Built once per scan, by `./plan.ts`. */
 export type ListingPlan = {
-  /**
-   * 1 to 5 words a listing in this market would use ("hotel"). A market named
-   * by two or three words is one of them ("real estate").
-   */
+  /** 1 to 5 single words a listing in this market would use ("hotel"). */
   keywords: readonly string[];
   /** 1 to 4 short phrases for a marketplace with real text search. */
   phrases: readonly string[];

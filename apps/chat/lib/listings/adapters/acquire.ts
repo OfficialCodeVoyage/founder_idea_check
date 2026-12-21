@@ -33,7 +33,7 @@ const ItemSchema = z.object({
 
 const ReplySchema = z.object({
   results: z.array(z.unknown()),
-  total: z.number().optional(),
+  total: z.number().nullish(),
 });
 
 function readItem(item: unknown): ItemReading {
@@ -122,8 +122,16 @@ export function createAcquireAdapter({
         if (!(parsed.success && read)) {
           return unanswered(unreadableReply(SOURCE_ID));
         }
-        const { results, total = 0 } = parsed.data;
-        return { read, hasMore: total > results.length, failure: null };
+        const { results, total } = parsed.data;
+        return {
+          read,
+          // Not said: a full page is taken as a cut one.
+          hasMore:
+            typeof total === "number"
+              ? total > results.length
+              : results.length >= RESULTS_PER_PHRASE,
+          failure: null,
+        };
       },
     });
   };

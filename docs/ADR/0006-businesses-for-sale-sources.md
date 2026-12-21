@@ -30,8 +30,7 @@ We will:
   operator both names `flippa` in `LISTING_ENABLED_SOURCES` and sets their own `APIFY_TOKEN`, it is barred in hosted mode,
   and one scan can spend at most 10 US cents. It breaks Flippa's terms; the operator who switches it on takes that risk.
 - treat a listing as an advertisement, never as evidence: it is not a fact, and the gate judge, the extractor and the
-  interviewer never see it. "Test this business" passes on what a listing is and its link, never the seller's
-  headline or figures, because the founder sends that text as their own words.
+  interviewer never see it.
 
 ## Consequences
 - With no key set, most results are small side projects and Amazon or content businesses: on 2026-12-21 Empire Flippers had

@@ -68,6 +68,13 @@ function searchLimits({
   ];
 }
 
+function hasLimits({
+  maxPriceUsd,
+  minAnnualProfitUsd,
+}: ListingScanResult["search"]): boolean {
+  return maxPriceUsd !== null || minAnnualProfitUsd !== null;
+}
+
 /** How much of the market was looked at, before any result is read. */
 function MarketplacesLine({ lanes }: { lanes: readonly ListingLane[] }) {
   const searched = lanes.filter((lane) => lane.state === "searched");
@@ -106,7 +113,10 @@ function MarketplacesLine({ lanes }: { lanes: readonly ListingLane[] }) {
  * the market: nothing close is for sale, the founder's own limits left it out,
  * or nobody looked.
  */
-function describeEmpty(lanes: readonly ListingLane[]): {
+function describeEmpty({
+  lanes,
+  search,
+}: Pick<ListingScanResult, "lanes" | "search">): {
   title: string;
   detail: string;
 } {
@@ -133,6 +143,15 @@ function describeEmpty(lanes: readonly ListingLane[]): {
       title: "Nothing close within your limits",
     };
   }
+  // Some marketplaces apply the limits themselves and send back only what is
+  // inside them, so nothing says how much there was outside.
+  if (hasLimits(search)) {
+    return {
+      detail:
+        "The marketplaces that were searched had nothing close to this within your limits. A wider limit, or other words for the same market, may find more.",
+      title: "Nothing close within your limits",
+    };
+  }
   return {
     detail:
       "The marketplaces that were searched had nothing close to this. Other words for the same market may find more.",
@@ -143,7 +162,7 @@ function describeEmpty(lanes: readonly ListingLane[]): {
 function headingFor(result: ListingScanResult): string {
   const count = result.listings.length;
   if (count === 0) {
-    return describeEmpty(result.lanes).title;
+    return describeEmpty(result).title;
   }
   return count === 1 ? "1 business for sale" : `${count} businesses for sale`;
 }
@@ -253,7 +272,7 @@ export function ScanResults({
             {headingFor(result)}
           </h2>
           {listings.length === 0 ? (
-            <p className="max-w-3xl text-sm">{describeEmpty(lanes).detail}</p>
+            <p className="max-w-3xl text-sm">{describeEmpty(result).detail}</p>
           ) : null}
           {leftOff > 0 ? (
             <p className="text-sm">
@@ -291,7 +310,7 @@ export function ScanResults({
         ) : null}
       </section>
 
-      <SiteReport lanes={lanes} />
+      <SiteReport hasLimits={hasLimits(search)} lanes={lanes} />
     </div>
   );
 }

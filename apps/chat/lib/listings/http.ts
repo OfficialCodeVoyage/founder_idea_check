@@ -13,7 +13,8 @@ export type HttpFailure = { kind: SignalFailureKind; detail: string };
 
 export type JsonReply =
   | { ok: true; body: unknown }
-  | { ok: false; failure: HttpFailure };
+  /** `status` is null when no answer arrived at all. */
+  | { ok: false; failure: HttpFailure; status: number | null };
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 
@@ -67,6 +68,7 @@ export async function fetchJson({
   statusFailures?: Readonly<Partial<Record<number, HttpFailure>>>;
 }): Promise<JsonReply> {
   const timeout = AbortSignal.timeout(timeoutMs);
+  let status: number | null = null;
   try {
     const response = await fetchImpl(url, {
       ...init,
@@ -74,9 +76,11 @@ export async function fetchJson({
       redirect: "error",
       signal: abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout,
     });
+    ({ status } = response);
     if (!response.ok) {
       return {
         ok: false,
+        status,
         failure:
           statusFailures?.[response.status] ??
           describeStatus(response.status, site),
@@ -89,6 +93,7 @@ export async function fetchJson({
     if (abortSignal?.aborted) {
       return {
         ok: false,
+        status,
         failure: {
           kind: "unavailable",
           detail: `The search was stopped before ${site} answered.`,
@@ -98,6 +103,7 @@ export async function fetchJson({
     if (timeout.aborted) {
       return {
         ok: false,
+        status,
         failure: {
           kind: "unavailable",
           detail: `${site} did not answer in time.`,
@@ -107,6 +113,7 @@ export async function fetchJson({
     if (error instanceof SyntaxError) {
       return {
         ok: false,
+        status,
         failure: {
           kind: "schema-drift",
           detail: `${site} sent a reply that could not be read.`,
@@ -115,6 +122,7 @@ export async function fetchJson({
     }
     return {
       ok: false,
+      status,
       failure: {
         kind: "unavailable",
         detail: `${site} could not be reached.`,

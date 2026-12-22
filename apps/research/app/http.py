@@ -55,6 +55,7 @@ from .errors import (
     SourceError,
     SourceRateLimited,
     SourceSchemaDrift,
+    SourceTimeout,
     SourceUnavailable,
 )
 
@@ -288,9 +289,11 @@ def _request(
             body = ""
         raise _classify(error.code, url, body, retry_after_seconds(error.headers)) from error
     except urllib.error.URLError as error:
-        raise SourceUnavailable(f"Could not reach {url}: {error.reason}") from error
+        # urllib wraps a timeout while connecting, and not one while reading.
+        kind = SourceTimeout if isinstance(error.reason, TimeoutError) else SourceUnavailable
+        raise kind(f"Could not reach {url}: {error.reason}") from error
     except TimeoutError as error:
-        raise SourceUnavailable(f"Timed out after {timeout}s reaching {url}.") from error
+        raise SourceTimeout(f"Timed out after {timeout}s reaching {url}.") from error
     except (OSError, http.client.HTTPException) as error:
         # A connection that breaks once the request has left (closed without an
         # answer, reset, or cut off mid-body). urllib wraps none of these, and a

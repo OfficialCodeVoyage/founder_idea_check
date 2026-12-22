@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import urllib.error
 import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
@@ -2246,3 +2247,64 @@ class TestQuotedLines:
             ("Ours takes five.", "Ours takes five."),
             ("", "A quote and nothing else"),
         ]
+
+
+# ── AN ARCHIVE THAT HANGS, OR SAYS IT RAN OUT OF TIME, IS LEFT ALONE. ────────
+
+
+def _answered(status: int, body: bytes) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://example.test", status, "x", {}, io.BytesIO(body))
+
+
+#: Every form of "out of time" the keyword search does not already cover, plus
+#: the two a client sees. Built per test, as above.
+_OUT_OF_TIME = [
+    TimeoutError,
+    lambda: urllib.error.URLError(TimeoutError("timed out")),
+    lambda: _answered(422, b'{"data": null, "error": "Query timed out"}'),
+    lambda: _answered(500, b'{"data": null, "error": "Query timed out"}'),
+    lambda: _Body({"data": None, "error": "Query timed out"}),
+]
+_OUT_OF_TIME_IDS = ["read-timeout", "connect-timeout", "422-said", "500-said", "200-said"]
+
+
+class TestAHangingArchive:
+    @pytest.mark.parametrize("answer", _OUT_OF_TIME[:2], ids=_OUT_OF_TIME_IDS[:2])
+    def test_a_client_side_timeout_has_a_class_of_its_own(self, monkeypatch, answer):
+        from app.errors import SourceTimeout
+
+        _urlopen(monkeypatch, answer())
+        with pytest.raises(SourceTimeout) as caught:
+            get_json("https://example.test/x")
+        assert caught.value.kind == "unavailable"
+
+    @pytest.mark.parametrize("answer", _OUT_OF_TIME, ids=_OUT_OF_TIME_IDS)
+    def test_ends_the_community_check_and_starts_the_pause(self, monkeypatch, answer):
+        asked = _urlopen(monkeypatch, answer())
+        clock, cooldown = _Clock(), arctic_shift._Cooldown()
+        answers = arctic_shift.ArcticShiftSource().check_communities(
+            ["hotels", "travel"], clock=clock, limiter=_FreeLimiter(), cooldown=cooldown
+        )
+        assert len(asked) == 1
+        assert [entry["status"] for entry in answers] == ["unanswered", "unanswered"]
+        assert "could not answer in time" in answers[0]["reason"]
+        assert answers[1]["reason"].startswith("not asked")
+        assert cooldown.until - clock() == arctic_shift._TIMEOUT_COOLDOWN_SECONDS
+
+    @pytest.mark.parametrize("answer", _OUT_OF_TIME, ids=_OUT_OF_TIME_IDS)
+    def test_pauses_the_lane_after_a_recent_read(self, monkeypatch, answer):
+        asked = _urlopen(monkeypatch, answer())
+        clock, cooldown = _Clock(), arctic_shift._Cooldown()
+
+        def read():
+            arctic_shift.ArcticShiftSource().fetch(
+                _recent_query(), clock=clock, limiter=_FreeLimiter(), cooldown=cooldown
+            )
+
+        with pytest.raises(SourceUnavailable) as first:
+            read()
+        assert "could not answer in time" in first.value.detail
+        with pytest.raises(SourceUnavailable) as second:
+            read()
+        assert "stays paused" in second.value.detail
+        assert len(asked) == 1

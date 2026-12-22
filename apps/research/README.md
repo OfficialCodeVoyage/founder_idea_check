@@ -286,6 +286,12 @@ before `date_to`. It runs under the lane's limiter and pause, is never repeated,
 failure names the community: an empty list from it means the archive answered and there
 was nothing.
 
+For this read and the community check, **every way of running out of time** ends the
+asking and starts the twenty-second pause: the archive's two wordings ("Timeout. Maybe
+slow down a bit" and "Query timed out", under any status or inside a 200) and a request
+it never answered. The keyword search still pauses only for the first wording, as a 422
+or inside a 200 (`.planning/DEFERRED-BY-BLOCKER.md`, SWEEP-F58 and F59).
+
 The keyword search **refuses** a query with no subreddits, on purpose: Arctic Shift's
 keyword parameters are documented as working only alongside `subreddit` or
 `author`, so there is no global keyword search and an unscoped answer would read

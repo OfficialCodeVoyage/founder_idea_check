@@ -57,6 +57,7 @@ from ..errors import (
     SourceError,
     SourceRateLimited,
     SourceSchemaDrift,
+    SourceTimeout,
     SourceUnavailable,
 )
 from ..http import ARCTIC_SHIFT_LIMITER, RateLimiter, get_json
@@ -470,7 +471,10 @@ def _raise_for_payload_error(payload: Any, url: str) -> None:
             "reported in the body of its answer and not as an empty result): it is "
             "busy or slowing this server down, which a different query will not fix"
         )
-    raise _ArchiveReportedError("the archive reported an error instead of posts")
+    reported = _ArchiveReportedError("the archive reported an error instead of posts")
+    # The archive's words, for `_as_timeout`. Like `detail`'s URL, never sent on.
+    reported.body = text[:200]
+    raise reported
 
 
 def _rows(payload: Any, url: str) -> list:
@@ -1134,8 +1138,9 @@ class ArcticShiftSource:
                 ),
             ) from None
         except SourceError as error:
-            _pause_if_asked(error, cooldown, clock())
-            raise _recent_failure(subreddit, kind, error) from error
+            failed = _as_timeout(error)
+            _pause_if_asked(failed, cooldown, clock())
+            raise _recent_failure(subreddit, kind, failed) from error
 
         for index, item in enumerate(found, start=1):
             item.item_id = f"A{index}"
@@ -1182,7 +1187,8 @@ class ArcticShiftSource:
                     except _LaneOutOfTime:
                         stopped = "not asked: the time for this check ran out"
                         judged[key] = _community("unanswered", stopped)
-                    except SourceError as error:
+                    except SourceError as caught:
+                        error = _as_timeout(caught)
                         _pause_if_asked(error, cooldown, clock())
                         if isinstance(error, SourceBlocked | SourceRateLimited | _UpstreamTimeout):
                             stopped = f"not asked, after this: {error.detail}"
@@ -1196,6 +1202,23 @@ class ArcticShiftSource:
                         judged[key] = judge_community(bare, payload)
             answers.append({"name": name, **judged[key]})
         return answers
+
+
+def _as_timeout(error: SourceError) -> SourceError:
+    """PURE. For the reads that send one request: every way the archive runs out
+    of time is `_UpstreamTimeout`, so it ends the asking and starts the pause.
+
+    That is the wording `_is_overload` knows, under any status; the README's
+    "Query timed out"; and a request the archive never answered. The keyword
+    search keeps its narrower test, so that it answers as it did.
+    """
+    if isinstance(error, _UpstreamTimeout | SourceRateLimited | SourceBlocked):
+        return error
+    origin = error.__cause__ or error
+    said = getattr(origin, "body", None) or ""
+    if isinstance(origin, SourceTimeout) or _is_overload(said) or "timed out" in said.lower():
+        return _UpstreamTimeout("the archive could not answer in time")
+    return error
 
 
 def _pause_if_asked(error: SourceError, cooldown: _Cooldown, now: float) -> None:

@@ -76,6 +76,14 @@ class SourceUnavailable(SourceError):
     kind = "unavailable"
 
 
+class SourceTimeout(SourceUnavailable):
+    """The host did not answer within the time this service gave it.
+
+    Still `unavailable` on the wire. Its own class so that a lane can tell a host
+    that hangs, which should be left alone for a while, from one that refused.
+    """
+
+
 class SourceDisabled(SourceError):
     """The deployment's gate refused this source.
 

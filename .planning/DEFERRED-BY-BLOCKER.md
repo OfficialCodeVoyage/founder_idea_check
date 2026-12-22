@@ -353,6 +353,16 @@ Six files under `apps/chat/lib/listings/` changed after the last code review, to
 `app/actions/scan-listings.ts` and `lib/listings/` send founders' words and operators' keys to other sites and show sellers' text. The code reviews looked at ownership checks, links, prompt injection and keys in messages, but `/security-review` was not run.
 **Clearing condition:** `/security-review` runs over those files and its findings are fixed or registered.
 
+### SWEEP-F58 — The Reddit keyword search does not know the archive's "Query timed out"
+**Raised:** 2026-12-21, `feat/idea-sidecar-261221`, review of the sidecar reads. **Status:** OPEN (low)
+The archive's README names that message; `sources/arctic_shift.py::_is_overload` matches only "timeout" and "slow down". In the keyword search it therefore reads as a rejected query (or an error), starts no pause, and the next subreddit is asked at once. The keyword-free read and the community check handle it (`::_as_timeout`); the search was left alone so that a request without the new options answers as before. Not seen live.
+**Clearing condition:** the search uses the same test, with a case for it.
+
+### SWEEP-F59 — A request the Reddit archive never answers does not pause the keyword search
+**Raised:** 2026-12-21, `feat/idea-sidecar-261221`, review of the sidecar reads. **Status:** OPEN (low)
+In `sources/arctic_shift.py::ArcticShiftSource.fetch` a client-side timeout is an ordinary failure: the next subreddit, and the next search, ask a hanging archive again. The lane's 25 s limit bounds one call, not the ones after it. The new reads pause on it.
+**Clearing condition:** the search treats `errors.py::SourceTimeout` as it treats the archive's own timeout.
+
 <!-- Entry shape:
 ### SWEEP-F1 — <one-line title>
 **Raised:** YYYY-MM-DD, <branch / context>. **Status:** OPEN

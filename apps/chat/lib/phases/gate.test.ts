@@ -924,11 +924,9 @@ describe("evaluateGate — a suggestion never counts", () => {
       origin: "idea-finding",
     },
   ];
-  const creditsEverything: GateJudge = () =>
-    Promise.resolve({ evaluations: allMet() });
-  const evaluate = (facts: KnownFact[]) =>
+  const evaluate = (facts: KnownFact[], evaluations = allMet()) =>
     evaluateGate(
-      { judge: creditsEverything },
+      { judge: () => Promise.resolve({ evaluations }) },
       {
         phase: PHASE_ONE,
         personaPrompt: "PERSONA",
@@ -960,6 +958,41 @@ describe("evaluateGate — a suggestion never counts", () => {
       "the founder's own statement of problem_statement",
       "the founder's own statement of target_user",
     ]);
+  });
+
+  it.each([
+    "partial",
+    "unmet",
+    "not-evaluable",
+  ] as const)("asks for the founder's own words when the judge said %s, not the judge's question", async (status) => {
+    // The judge has read the suggestion. A yes/no question about it can never
+    // be answered in a way that counts, and the interviewer must ask it.
+    const verdict = await evaluate(
+      [
+        ...SUGGESTED,
+        { key: "problem_frequency", value: "Every night", confidence: 80 },
+      ],
+      allMet().map((e) =>
+        e.criterionId === "problem-statement"
+          ? ev(e.criterionId, status, {
+              gap: "whether night audit takes hours",
+              nextQuestion: "Does night audit take hours?",
+            })
+          : e
+      )
+    );
+
+    expect(verdict.decision).toBe("BLOCK");
+    const problem = verdict.perCriterion.find(
+      (e) => e.criterionId === "problem-statement"
+    );
+    expect(problem?.status).toBe(status);
+    expect(problem?.gap).toBe(
+      "the founder's own statement of problem_statement"
+    );
+    expect(verdict.nextQuestion).toBe(
+      "In your own words, and from what you have seen or heard yourself: what is the problem statement?"
+    );
   });
 });
 

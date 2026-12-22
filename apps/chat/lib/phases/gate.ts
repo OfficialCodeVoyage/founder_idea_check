@@ -86,21 +86,28 @@ const UNDERSCORES = /_/g;
 /**
  * A judge that credits a criterion on a SUGGESTED fact has credited something
  * nobody on this project said. The marker in its prompt tells it not to; this is
- * what makes that a rule instead of a request. `met` drops to `partial`, with
- * the gap and the question naming what would close it. Any other label is
- * already short of met and stays as the judge gave it.
+ * what makes that a rule instead of a request: `met` drops to `partial`. Any
+ * other label is already short of met and stays as the judge gave it.
+ *
+ * The gap and the question are replaced WHATEVER THE LABEL. The judge has read
+ * the suggestion, so its own question may be "Does night audit take hours?", and
+ * the interviewer is ordered to ask exactly that. The founder's "yes" then never
+ * counts (`./founder-words`), and the phase asks it again for ever.
+ *
+ * Runs before `normalizeEvaluation`, which would otherwise relabel a judge's
+ * gapless miss although this names the gap.
  */
 function withholdSuggested(
   evaluation: CriterionEvaluation,
   suggestedOnly: ReadonlyMap<string, string> | undefined
 ): CriterionEvaluation {
   const factKey = suggestedOnly?.get(evaluation.criterionId);
-  if (factKey === undefined || evaluation.status !== "met") {
+  if (factKey === undefined) {
     return evaluation;
   }
   return {
     ...evaluation,
-    status: "partial",
+    status: evaluation.status === "met" ? "partial" : evaluation.status,
     gap: `the founder's own statement of ${factKey}`,
     nextQuestion: `In your own words, and from what you have seen or heard yourself: what is the ${factKey.replace(UNDERSCORES, " ")}?`,
   };
@@ -268,7 +275,7 @@ export function decideGate(
 ): GateVerdict {
   const { criteria, gate, factCount, suggestedOnlyCriteria } = input;
   const perCriterion = perCriterionRaw.map((e) =>
-    withholdSuggested(normalizeEvaluation(e), suggestedOnlyCriteria)
+    normalizeEvaluation(withholdSuggested(e, suggestedOnlyCriteria))
   );
   const defined = criteria.length;
 

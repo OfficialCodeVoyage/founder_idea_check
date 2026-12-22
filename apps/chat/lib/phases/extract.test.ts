@@ -430,11 +430,17 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
       { key: "problem_statement", value: STORED, confidence: 80 },
       { key: "target_user", value: "Night auditors", confidence: 80 },
     ];
-    const reconcile = (value: string, said = SAID, existing = stated) =>
-      reconcileFacts(existing, [fact("problem_statement", value, 80, said)], {
-        guarded: true,
-        turn: turnOf(said),
-      });
+    const reconcile = (
+      value: string,
+      said = SAID,
+      existing = stated,
+      confidence = 80
+    ) =>
+      reconcileFacts(
+        existing,
+        [fact("problem_statement", value, confidence, said)],
+        { guarded: true, turn: turnOf(said) }
+      );
 
     it.each([
       {
@@ -443,11 +449,9 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
         stored: `${STORED}. ${SAID}`,
       },
       {
-        what: "takes the extractor's sentence when it only joins the two",
-        value:
-          "Night audit takes me three hours a night matching receipts by hand, and is done by a temp at weekends",
-        stored:
-          "Night audit takes me three hours a night matching receipts by hand, and is done by a temp at weekends",
+        what: "adds the words when the extractor joined the two itself",
+        value: `${STORED}, and is done by a temp at weekends`,
+        stored: `${STORED}. ${SAID}`,
       },
       {
         what: "adds the words when the sentence says something nobody said",
@@ -463,6 +467,32 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
       const result = reconcile(value);
 
       expect(result.updates.map((f) => f.value)).toEqual([stored]);
+    });
+
+    it.each([
+      ["The totals are not trusted", "they check the PMS totals twice"],
+      ["Auditors do not trust PMS totals", "auditors trust the PMS totals"],
+      ["Auditors can trust PMS totals", "auditors can't trust the PMS totals"],
+      ["Managers trust auditors", "auditors trust managers"],
+      [
+        "Night audit takes three hours",
+        "night audit is not a problem any more",
+      ],
+      ["Night audit is a problem", "the night audit was a problem"],
+      ["Some hotels lose receipts", "sometimes hotels lose receipts"],
+      ["The audit gets 20 receipts wrong", "the audit gets 20% receipts wrong"],
+      ["The audit costs up to 300", "the audit costs up to $300"],
+    ])("keeps %j and adds %j, however sure the extractor is", (old, said) => {
+      const result = reconcile(
+        "The auditors trust the audit, the hotels and their PMS totals",
+        said,
+        [{ ...stated[0], value: old }, stated[1]],
+        50
+      );
+
+      expect(result.updates).toMatchObject([
+        { value: `${old}. ${said}`, confidence: 80 },
+      ]);
     });
 
     it("is left as it is when the new words add nothing, or do not fit", () => {

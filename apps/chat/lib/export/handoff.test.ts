@@ -112,6 +112,16 @@ describe("buildHandoff — refusal is the fail-closed default", () => {
     );
 
     expect(name).toBe("Hotels, problem 3");
+    for (const [market, named] of [
+      ["U.S. hotels", "U.S. hotels"],
+      ["St. Louis restaurants.", "St. Louis restaurants"],
+      ["hotels vs. hostels", "Hotels vs. hostels"],
+      ["hotels in the U.S.", "Hotels in the U.S."],
+    ]) {
+      expect(pickedProjectName({ market, rank: 3 })).toBe(
+        `${named}, problem 3`
+      );
+    }
     expect(outcome.status).toBe("ready");
     if (outcome.status === "ready") {
       expect(outcome.plan.repoName).toBe("hotels-problem-3");

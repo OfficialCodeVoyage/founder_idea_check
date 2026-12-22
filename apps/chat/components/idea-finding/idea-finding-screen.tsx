@@ -90,12 +90,15 @@ async function IdeaFindingContent() {
           </p>
         ) : null}
         {latest.kind === "unreadable" ? (
-          <div className="space-y-3 border-t pt-4">
+          <div className="max-w-4xl space-y-3 border-t pt-4">
             <p className="max-w-2xl text-sm">
               Your last run was stored but can no longer be read, so its
               problems cannot be shown. Run the market again for new ones.
             </p>
-            <DeleteRunButton runId={latest.runId} />
+            {/* The button's own padding, so that its text lines up. */}
+            <div className="sm:-ms-2.5">
+              <DeleteRunButton runId={latest.runId} />
+            </div>
           </div>
         ) : null}
       </div>

@@ -61,29 +61,12 @@ const WORD = new RegExp(`[${WORD_CHARS}]{2,}|\\p{N}`, "gu");
 /** "The dentist" and "Dentists" are the same answer. Never "HR" or "gas". */
 const PLURAL_S = /(?<=.{3})s$/u;
 
-function wordsOf(text: string, ignored?: ReadonlySet<string>): string[] {
+function tellingWords(text: string): string[] {
   const words = norm(text).toLowerCase().match(WORD) ?? [];
   return words
-    .filter((word) => !ignored?.has(word))
+    .filter((word) => !UNTELLING_WORDS.has(word))
     .map((word) => word.replace(PLURAL_S, ""));
 }
-
-function tellingWords(text: string): string[] {
-  return wordsOf(text, UNTELLING_WORDS);
-}
-
-/**
- * The only words an extractor may bring of its own when it joins two statements
- * into one sentence. MUCH shorter than `UNTELLING_WORDS`, which also holds "not",
- * "never", "most", "always" and "must": those say nothing about WHICH problem,
- * but they turn a statement round or make it bigger. "Because" and "when" are out
- * too: they claim a link the founder did not make.
- */
-const JOINING_WORDS: ReadonlySet<string> = new Set(
-  "a an the of to in on at by for from with and but who which that this these those it its their they is are was were be been being has have had does do did also".split(
-    " "
-  )
-);
 
 /** What a model puts around a quote. Not "$" or "%": those are part of it. */
 const OUTER_PUNCTUATION =
@@ -236,48 +219,78 @@ export function founderWordsFor(
   return null;
 }
 
+/**
+ * Words that change nothing about a statement when they are said again around
+ * it. MUCH shorter than `UNTELLING_WORDS`: a word that is not here counts as
+ * something new, so what is missing costs a repeated sentence and what is wrongly
+ * here costs a correction. No negation, no quantity, no time, no past tense.
+ */
+const EMPTY_WORDS: ReadonlySet<string> = new Set(
+  "yes yeah yep yup ok okay sure right correct exactly exact precisely true indeed absolutely definitely totally certainly clearly agree agreed well really very quite actually basically oh ah hm hmm um uh thanks thank please a an the and is are be do does have has it its this that these those they their i me my we us our you your".split(
+    " "
+  )
+);
+/** In a stored statement: leaving one out says something else. */
+const TURNING_WORDS =
+  /^(?:not|no|never|none|nobody|nothing|neither|nor|without|cannot|hardly|barely|rarely|seldom|only|except|unless)$/;
+const NOT_SHORTENED = /n't(?![\p{L}\p{N}])/gu;
+/** A number with everything that stands against it ("$300", "20%", "3.5"), a sign alone, or a word. */
+const SAID_WORD = new RegExp(
+  `\\S*\\p{N}\\S*|[\\p{Sc}%<>~\u2248\u2264\u2265]|[${WORD_CHARS}]+`,
+  "gu"
+);
+const AFTER_NUMBER = /[.,;:!?)\]}"']+$/;
+
+/** The words of a statement in order, without the empty ones. */
+function saidWords(text: string): string[] {
+  const words =
+    norm(text).toLowerCase().replace(NOT_SHORTENED, " not").match(SAID_WORD) ??
+    [];
+  return words
+    .map((word) => word.replace(AFTER_NUMBER, "").replace(PLURAL_S, ""))
+    .filter((word) => word.length > 0 && !EMPTY_WORDS.has(word));
+}
+
+/**
+ * PURE. Does `stored` say this already? Only when every word of it stands there
+ * in the same order, and no word that turns the statement round is left out:
+ * "auditors trust the totals" is not in "auditors do not trust the totals".
+ */
+function isSaidAlready(words: string, stored: string): boolean {
+  const said = saidWords(words);
+  const known = saidWords(stored);
+  let next = 0;
+  for (const word of known) {
+    if (word === said[next]) {
+      next += 1;
+    }
+  }
+  return (
+    next === said.length &&
+    known.every((word) => !TURNING_WORDS.test(word) || said.includes(word))
+  );
+}
+
 const SENTENCE_END = /[.!?]$/;
 
 /**
- * PURE. An established statement together with what the founder has now added to
- * it, or null when they added nothing.
+ * PURE. An established statement with what the founder has now added after it, or
+ * null when they added nothing.
  *
  * For a guarded key that already holds a fact. Writing only the new words there
  * would lose the old ones: "the night audit is done by a temp at weekends" is
  * about the same thing as "night audit takes me three hours a night", and does
- * not replace it.
+ * not replace it. A correction stands beside what it corrects, and the judge
+ * reads both.
  *
- *  1. `merged`, the extractor's own sentence, when it loses no telling word of
- *     the statement and every word in it is the founder's, already stored or
- *     said now (`JOINING_WORDS` aside). Both halves are needed: a sentence that
- *     holds only the new words claims nothing extra and still wipes out the old.
- *  2. Otherwise the statement with the founder's words after it, when they bring
- *     a telling word it lacks. A correction therefore stands beside what it
- *     corrects, and the judge reads both.
+ * The extractor's own sentence is never used to join the two, although it would
+ * read better. No comparison of words can show that a rewrite still says the
+ * same: it can drop a "not", swap who does what, or turn 20 into 20%.
  *
  * `words` is what `founderWordsFor` found.
  */
-export function extendStatement({
-  stored,
-  words,
-  merged,
-}: {
-  stored: string;
-  words: string;
-  merged: string;
-}): string | null {
-  const known = new Set(tellingWords(stored));
-  const kept = new Set(tellingWords(merged));
-  const founders = new Set([...wordsOf(stored), ...wordsOf(words)]);
-  const losesNothing =
-    known.size > 0 && [...known].every((word) => kept.has(word));
-  const addsNothingOfItsOwn = wordsOf(merged, JOINING_WORDS).every((word) =>
-    founders.has(word)
-  );
-  if (losesNothing && addsNothingOfItsOwn) {
-    return norm(merged);
-  }
-  if (tellingWords(words).every((word) => known.has(word))) {
+export function extendStatement(stored: string, words: string): string | null {
+  if (isSaidAlready(words, stored)) {
     return null;
   }
   const extended = `${stored}${SENTENCE_END.test(stored) ? "" : "."} ${words}`;

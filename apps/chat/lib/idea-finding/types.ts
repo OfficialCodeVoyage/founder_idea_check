@@ -201,6 +201,12 @@ export const IdeaFindingResultSchema = z.object({
   quotedSignals: z.array(QuotedSignalSchema),
   /** Items that were fetched and not read, because a run reads the newest. */
   leftOut: z.number().int().nonnegative(),
+  /**
+   * What the run missed and neither a lane nor a community says: searches that
+   * failed beside others that answered, posts whose AI call failed. Whole
+   * sentences for the founder, empty when nothing was missed.
+   */
+  gaps: z.array(z.string().min(1)),
   /** Why there are fewer candidates than usual, for the founder. Else null. */
   thinReason: z.string().min(1).nullable(),
 });

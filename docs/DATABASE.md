@@ -2,8 +2,8 @@
 
 Everything the app stores lives in one PostgreSQL 17 database with the pgvector extension, reached through Drizzle
 ORM (`apps/chat/lib/db/schema.ts`): accounts, chats, the phase engine's facts and verdicts, personas, simulation
-runs, and the embeddings that choose which facts a later phase sees. There is no second store. The reasons are in
-[ADR-0002](ADR/0002-postgres-pgvector-for-embeddings.md).
+runs, scans of businesses for sale, and the embeddings that choose which facts a later phase sees. There is no second
+store. The reasons are in [ADR-0002](ADR/0002-postgres-pgvector-for-embeddings.md).
 
 The app needs one setting, `DATABASE_URL`. The Docker Compose stack in this repository starts a Postgres that fits:
 the `pgvector/pgvector:pg17` image on `127.0.0.1:5433`, user and password `postgres`, database `ideacheck`.
@@ -64,6 +64,7 @@ the map.
 | `ProjectTask` | The founder's state for one unblocking task | `taskId` is deterministic, `phaseKey::criterionId::kind`, so re-running the gate reconciles with what the founder already ticked. `unknown` is deliberately not a storable state. |
 | `SimulationProfile` | The founder's stated demographics for one simulated person | One row is one agent (a "seat"), not one customer segment. |
 | `SimulationRun` | One persona-simulation run | `usable` has three states: true, false, and NULL for "not assessed". |
+| `ListingScan` | One search of the marketplaces for businesses for sale, with what it found | `projectId` is NULL for a search from the main menu; deleting the project or the user deletes its scans. `result` is JSON, parsed against its schema on every read: a stored scan that no longer parses raises an error and is never reported as "no scan yet" (`lib/db/listing-queries.ts`). `spentCents` is what the scan cost. A scan is never evidence. |
 
 Personas are not a table of their own. A persona is a `Document` row with `kind = 'persona'`, scoped by
 `Document.projectId` and read through `Document_project_kind_idx`. `Document.messageId` is nullable for them (they
@@ -104,7 +105,7 @@ The width is a schema decision: changing it is a migration plus a full re-embed 
 
 ## CHECK constraints
 
-Fourteen CHECK constraints are declared in `schema.ts`. Each one makes a state that would mislead a reader
+Fifteen CHECK constraints are declared in `schema.ts`. Each one makes a state that would mislead a reader
 unstorable instead of merely discouraged.
 
 | Constraint | Table | Refuses |
@@ -117,6 +118,7 @@ unstorable instead of merely discouraged.
 | `SimulationProfile_age_range` | `SimulationProfile` | An age outside 13 to 120 (the range the simulator accepts). |
 | `SimulationProfile_text_present` | `SimulationProfile` | A blank handle, gender or country, or an MBTI that is blank rather than NULL. The empty string, not NULL, is the trap: it slips past `?? placeholder` downstream. |
 | `SimulationRun_assessment_coherent` | `SimulationRun` | `usable` NULL without a stated reason, or a reason beside a non-NULL `usable`. |
+| `ListingScan_spent_not_negative` | `ListingScan` | A negative cost for a scan. |
 
 No unit test talks to a database, so these are checked by replaying the chain on a throwaway database (below).
 
@@ -137,8 +139,9 @@ Rules that have each cost someone time:
 
 - **A migration that needs something drizzle-kit never emits is hand-written, and says so in its header.**
   `0046` creates the `vector` extension. `0048` backfills the ledger from existing phase rows. `0051` adds the seven
-  `Part` constraints. `0052`, `0053` and `0054` are written to be re-runnable (`ADD COLUMN IF NOT EXISTS`, guarded
-  `ADD CONSTRAINT` in `DO` blocks) so they also run on a database that `push` already changed.
+  `Part` constraints. `0052`, `0053`, `0054` and `0055` are written to be re-runnable (`IF NOT EXISTS` on tables,
+  columns and indexes, guarded `ADD CONSTRAINT` in `DO` blocks) so they also run on a database that `push` already
+  changed.
 - **Split a rename-looking change into two migrations.** One diff that drops one table and creates a similar one
   makes drizzle-kit ask whether it was a rename, which needs a terminal and, answered wrongly, carries the dead
   table's columns forward. `0049` (drop) and `0050` (create) are separate for this reason.
@@ -162,7 +165,7 @@ DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/replay bun run db:migr
 
 Use the pgvector image: plain `postgres` fails at migration `0046`. A value already in the environment wins over
 `.env.local`, so the throwaway `DATABASE_URL` is the one used. Then check the result against the schema: the
-number of CHECK constraints should match the number declared in `schema.ts` (14 today),
+number of CHECK constraints should match the number declared in `schema.ts` (15 today),
 
 ```sql
 SELECT count(*) FROM pg_constraint WHERE contype = 'c' AND connamespace = 'public'::regnamespace;

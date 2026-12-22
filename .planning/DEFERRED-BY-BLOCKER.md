@@ -328,6 +328,31 @@ The judge reads the whole project transcript, so a decline caused by one early m
 `lib/credits/format-credit-balance.ts` and its test are unused since the balance display was removed. `scripts/test-integrity.sh` fails a deleted test file unless the pull request carries the `test-removal-approved` label.
 **Clearing condition:** both files are deleted in a pull request that carries that label.
 
+### SWEEP-F52 — A malformed project id shows an error page on the project screens instead of "not found"
+**Raised:** 2026-12-21, `feat/listings-261221`, code review. **Status:** OPEN (low)
+`components/project/project-facts-screen.tsx`, `project-phases-screen.tsx` and `project-simulation-screen.tsx`, and the Canvas screen through `lib/project/canvas-data.ts::loadProjectCanvas`, pass the address's id straight to `lib/db/queries.ts::getProjectById`, and Postgres throws on an id that is no uuid. The For sale screen checks it first.
+**Clearing condition:** those four screens answer a malformed id as they answer an unknown one, or `getProjectById` does it for every caller.
+
+### SWEEP-F53 — A phone cannot open the menu from the older project screens
+**Raised:** 2026-12-21, `feat/listings-261221`, while building the For sale screens. **Status:** OPEN (medium)
+Facts, Phases, Canvas and Simulation have no `SidebarTrigger`, and below the sidebar's breakpoint the sidebar is a drawer, so the only way out is the browser's back button. They also stop 52px short of the window. `components/listings/for-sale-frame.tsx::ForSaleHeader` shows the button that is missing.
+**Clearing condition:** the four screens have the menu button on a phone and use the full height.
+
+### SWEEP-F54 — `bun run build` empties the registry's `retrieve-url` item in the working tree
+**Raised:** 2026-12-21, `feat/listings-261221`, seen after the pre-push build. **Status:** OPEN (medium)
+`packages/registry/build.ts` rewrites `packages/registry/items/retrieve-url.json` with no files and no dependencies, because it finds no source for that tool. A `git add -A` after a build would commit the emptied item, and the CLI would then install a tool without code.
+**Clearing condition:** the build leaves the committed item as it is, or fails when an item has no source files.
+
+### SWEEP-F55 — The last fixes to the marketplace search were not reviewed on their own
+**Raised:** 2026-12-21, `feat/listings-261221`, push gate (round cap). **Status:** OPEN (low)
+Six files under `apps/chat/lib/listings/` changed after the last code review, to fix its five findings: `words.ts`, `http.ts` and `adapters/{acquire,shared,sideprojectors,trustmrr}.ts`. No finding is open. Lint, types, the unit tests and a scenario script over the reviewed cases passed on the final code.
+**Clearing condition:** a code review covers those six files, or the next change to them is reviewed together with them.
+
+### SWEEP-F56 — No security review has covered the marketplace search
+**Raised:** 2026-12-21, `feat/listings-261221`, push gate (round cap). **Status:** OPEN (medium)
+`app/actions/scan-listings.ts` and `lib/listings/` send founders' words and operators' keys to other sites and show sellers' text. The code reviews looked at ownership checks, links, prompt injection and keys in messages, but `/security-review` was not run.
+**Clearing condition:** `/security-review` runs over those files and its findings are fixed or registered.
+
 <!-- Entry shape:
 ### SWEEP-F1 — <one-line title>
 **Raised:** YYYY-MM-DD, <branch / context>. **Status:** OPEN

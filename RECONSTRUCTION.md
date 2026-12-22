@@ -18,6 +18,7 @@ Next.js 16 + Postgres/pgvector + Anthropic models (OpenAI for embeddings). It ru
 | `apps/chat/lib/phases/` | The phase engine: definitions, gate judge, extraction, advance, the per-turn system block | Fail-closed; read `.claude/rules/phases-gate.md` first |
 | `apps/chat/lib/signals/`, `apps/chat/tools/platform/deep-research/` | Research: audience reading, source ranking, the sidecar client, the deep-research pipeline | Source ids are mirrored in Python; see `.claude/rules/research-sources.md` |
 | `apps/chat/lib/research/`, `apps/chat/lib/personas/` | Persona building and simulation (output is never evidence) | `usableAsEvidence: false` is load-bearing |
+| `apps/chat/lib/listings/` | Businesses for sale: marketplace gate, adapters, matching (a listing is never evidence) | `.claude/rules/listings.md`; TrustMRR data never reaches a model |
 | `apps/chat/lib/export/` | The handoff: a pure plan of files the browser downloads | Pure module; see `.claude/rules/export.md` |
 | `apps/chat/lib/db/` | Drizzle schema, queries, hand-written migrations | `.claude/rules/db.md`; never `db:migrate` the dev DB |
 | `apps/chat/lib/file-*.ts`, `lib/utils/` | Stored files (owner-tagged keys), access rule, safe URL fetch | Access-control code; keep the property in `lib/file-access.ts` |

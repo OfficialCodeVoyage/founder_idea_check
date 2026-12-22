@@ -55,8 +55,8 @@ bun run build                    # only right before a push; it runs the DB migr
   `bun run db:migrate` instead (`docs/DATABASE.md`).
 - Env lives in the repo-root `.env.local` (gitignored; never open it). Variable names: the root `.env.example`,
   `apps/chat/lib/env-schema.ts`, `apps/research/app/config.py`.
-- Paid calls: chat turns, the gate judge, extraction, research runs and `bun run eval:gate` hit Anthropic; fact
-  embeddings and the sidecar's simulation hit OpenAI. Spend shows in `UserCredit.credits` (cents). Ask before any bulk
+- Paid calls: chat turns, the gate judge, extraction, research runs, listing scans and `bun run eval:gate` hit
+  Anthropic; fact embeddings and the sidecar's simulation hit OpenAI; a Flippa search spends the operator's Apify money. Spend shows in `UserCredit.credits` (cents). Ask before any bulk
   or eval run.
 
 ### Env deltas

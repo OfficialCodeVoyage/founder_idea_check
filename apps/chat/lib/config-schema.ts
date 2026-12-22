@@ -178,6 +178,12 @@ function createAiSchema<G extends GatewayType>(g: G) {
          * reads ProjectFact. It must be tunable without touching chat titles.
          */
         extract: gatewayModelId<G>(),
+        /**
+         * Businesses for sale (`lib/listings/`): turns an idea into search
+         * words and says which listings fit it. Its own knob for the reason
+         * `extract` has one: it is a judgement call, tunable on its own.
+         */
+        listings: gatewayModelId<G>(),
         pdf: gatewayModelId<G>(),
         chatImageCompatible: gatewayModelId<G>(),
       })

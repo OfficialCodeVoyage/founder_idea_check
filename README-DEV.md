@@ -92,6 +92,27 @@ A listening port is not proof that it is configured: `sources[].operator_enabled
   ([`THIRD_PARTY-research.md`](THIRD_PARTY-research.md)).
 - **Tests** need no network and no key: `.venv/bin/python -m pytest` and `.venv/bin/python -m ruff check app tests`.
 
+## Businesses for sale
+
+The app searches the marketplaces itself (`apps/chat/lib/listings/`); the research service has no part in it. Empire
+Flippers and SideProjectors need no key and are on from the start. The other three are set up with these variables in
+`.env.local`, followed by a restart of the app. A marketplace that is not switched on, or has no key, is not asked.
+
+| Variable | What it does | Where to get the key |
+| --- | --- | --- |
+| `LISTING_ENABLED_SOURCES` | Which marketplaces may be asked, comma-separated: `empire-flippers`, `sideprojectors`, `trustmrr`, `acquire`, `flippa`. Unset means all but `flippa`. A list replaces that default, so name every one you want. | No key. |
+| `TRUSTMRR_API_KEY` | Adds TrustMRR. Its listings are matched by search words and never sent to a model. | TrustMRR's [developer dashboard](https://trustmrr.com/dashboard-dev). Creating a key means agreeing to their API acceptable use policy. |
+| `ACQUIRE_API_KEY` | Adds Acquire.com. | Acquire.com: Settings, API access, Create API key ([their guide](https://acquire.com/api-and-mcp/)). It needs their paid buyer plan, Premium or Platinum ([pricing](https://acquire.com/pricing/)). |
+| `APIFY_TOKEN` | Pays for the Flippa scraper, on your own Apify account. Not used unless `flippa` is named above. | [Apify Console, Settings, API & Integrations](https://console.apify.com/settings/integrations). |
+
+**Flippa stays off** until `LISTING_ENABLED_SOURCES` names it and `APIFY_TOKEN` is set, for example
+`LISTING_ENABLED_SOURCES=empire-flippers,sideprojectors,trustmrr,acquire,flippa`. Flippa offers no open API and its
+terms forbid automated reading. The scraper reads it anyway, and you, the operator, take that risk. One scan spends at
+most 10 US cents there.
+
+TrustMRR, Acquire.com and Flippa are barred in hosted mode. Why each marketplace is in or out is in
+[ADR-0006](docs/ADR/0006-businesses-for-sale-sources.md).
+
 ## Environment
 
 - **One env file.** `.env.local` at the repository root is the only one the app, the database tools, the evals and
@@ -249,14 +270,14 @@ bun run lint
 
 ## What costs money
 
-- Chat turns, the phase gate's judge, fact extraction, titles and research call Anthropic with `ANTHROPIC_API_KEY`
-  (`chat.config.ts` sets `gateway: "anthropic"`). The fact embeddings (`lib/embeddings/provider.ts`) and the sidecar's
+- Chat turns, the phase gate's judge, fact extraction, titles, research and listing searches call Anthropic with
+  `ANTHROPIC_API_KEY` (`chat.config.ts` sets `gateway: "anthropic"`); a Flippa search also spends Apify money. The fact embeddings (`lib/embeddings/provider.ts`) and the sidecar's
   persona simulation call OpenAI with `OPENAI_API_KEY`, whichever gateway is set; without that key retrieval falls back
   to keywords and the simulation cannot run.
 - `cd apps/chat && bun run eval:gate` runs the gate calibration against the real judge: about 24 calls on the judge
   model, `claude-opus-5-5` at effort `high`. Run it deliberately, never as a habit.
 - The app also records an estimate of each account's spend in `UserCredit.credits`, in cents. A new user starts at 50,
-  and every turn, title, post-turn pass and simulation subtracts its estimated cost (`lib/db/credits.ts::deductCredits`).
+  and every turn, title, post-turn pass, simulation and listing search subtracts its estimated cost (`lib/db/credits.ts::deductCredits`).
   It is a meter, never a limit: nothing reads it to refuse anything, it goes negative, and the UI does not show it. The
   row is created by the first charge (or `db:seed`). Read it with
   `docker exec ic-pg psql -U postgres -d ideacheck -c 'select "userId", credits from "UserCredit";'`.

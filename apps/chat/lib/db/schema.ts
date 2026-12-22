@@ -957,4 +957,49 @@ export const simulationRun = pgTable(
 
 export type SimulationRun = InferSelectModel<typeof simulationRun>;
 
+/**
+ * One scan of the marketplaces of businesses for sale (`lib/listings`).
+ *
+ * A SCAN IS NEVER EVIDENCE. It holds sellers' advertisements. The gate judge,
+ * the fact extractor and the interviewer never read this table, and nothing in
+ * it becomes a `ProjectFact`.
+ *
+ * `result` is PARSED ON READ with `ListingScanResultSchema`, never cast: jsonb
+ * gives back whatever the code of the day it was written stored.
+ */
+export const listingScan = pgTable(
+  "ListingScan",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+    userId: text("userId")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** NULL is a scan from the main menu, outside any project. */
+    projectId: uuid("projectId").references(() => project.id, {
+      onDelete: "cascade",
+    }),
+    result: jsonb("result").notNull(),
+    /** What the scan cost to run, in cents. */
+    spentCents: integer("spentCents").notNull().default(0),
+  },
+  (t) => ({
+    /** The latest scan of one user, for one project or for none. */
+    ListingScan_user_project_created_idx: index(
+      "ListingScan_user_project_created_idx"
+    ).on(t.userId, t.projectId, t.createdAt),
+    /** For the cascade: deleting a project looks its scans up by this alone. */
+    ListingScan_project_id_idx: index("ListingScan_project_id_idx").on(
+      t.projectId
+    ),
+    /** A negative cost would read as money given back. */
+    spent_chk: check(
+      "ListingScan_spent_not_negative",
+      sql`${t.spentCents} >= 0`
+    ),
+  })
+);
+
+export type ListingScan = InferSelectModel<typeof listingScan>;
+
 export const schema = { user, session, account, verification };

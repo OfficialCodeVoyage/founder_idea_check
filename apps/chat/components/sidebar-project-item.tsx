@@ -6,6 +6,7 @@ import {
   ListChecks,
   MoreHorizontal,
   Network,
+  Store,
 } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -172,6 +173,21 @@ export function SidebarProjectItem({
               >
                 <FlaskConical size={14} />
                 <span>Simulation</span>
+              </InternalLink>
+            </SidebarMenuSubButton>
+          </SidebarMenuSubItem>
+          <SidebarMenuSubItem>
+            <SidebarMenuSubButton
+              asChild
+              isActive={pathname === `${projectHref}/for-sale`}
+            >
+              <InternalLink
+                href={`${projectHref}/for-sale`}
+                onNavigate={() => setOpenMobile(false)}
+                prefetch={false}
+              >
+                <Store size={14} />
+                <span>For sale</span>
               </InternalLink>
             </SidebarMenuSubButton>
           </SidebarMenuSubItem>

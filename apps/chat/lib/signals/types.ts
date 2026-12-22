@@ -110,9 +110,12 @@ export type SignalFetchOutcome =
  * How a source is allowed to run. This is the type that carries the legal
  * position, which is why `enabledInHosted` is required rather than defaulted:
  * a new adapter cannot be added without its author answering the question.
+ *
+ * Generic over the id because `lib/listings/` gates its marketplaces with the
+ * same rule and its own id union.
  */
-export type ProviderDescriptor = {
-  id: SignalSourceId;
+export type ProviderDescriptor<Id extends string = SignalSourceId> = {
+  id: Id;
   label: string;
   /**
    * May this source run when the deployment serves users other than the
@@ -147,7 +150,7 @@ export type DemandSignalProvider = {
 };
 
 /** Where this deployment sits, which is the input to every gating decision. */
-export type DeploymentMode = {
+export type DeploymentMode<Id extends string = SignalSourceId> = {
   /**
    * True when one provider key and one operator serve users who are not the
    * operator. The whole `enabledInHosted` mechanism keys off this.
@@ -160,5 +163,5 @@ export type DeploymentMode = {
    * REQUEST, not a grant — `selectEnabledProviders` still refuses anything the
    * descriptor bars in this mode.
    */
-  operatorEnabled: readonly SignalSourceId[];
+  operatorEnabled: readonly Id[];
 };

@@ -28,5 +28,9 @@ Use these words in code, UI and docs. Definitions come from the code named in ea
 | Sidecar | The Python service in `apps/research` the chat app calls over HTTP for signals and simulation. | not "backend" |
 | Hosted mode | The deployment setting (`RESEARCH_HOSTED`, default true) under which risky sources are barred. | not "production" |
 | Deep research | The multi-step web research tool inherited from ChatJS (`tools/platform/deep-research/`). | not the signal harvest |
+| Listing | One business for sale on a marketplace, in whole US dollars a year, with no seller name (`lib/listings/types.ts::ListingSchema`). A seller's advertisement, never evidence. | not a "demand signal", not a "competitor" |
+| Marketplace | A site that lists businesses for sale and lets us read it (`lib/listings/sources.ts::LISTING_SOURCES`). | not a "source" (those give demand signals) |
+| Listing scan | One search of the marketplaces for businesses close to an idea, stored with its site report (`ListingScan` table). | not a research run, not a simulation |
+| Fit | How a listing relates to the idea: `same-problem` or `same-market` (a model read it), or `mentions` (a search word is in it, no model saw it). | not a score |
 | Handoff | The exported project folder (PRD, planning, persona files, `CLAUDE.md`) built by `lib/export/handoff.ts`. | not a "report" |
 | Credits | Spend per user in cents (`UserCredit.credits`), settled per turn by `lib/credits/`. | not tokens |

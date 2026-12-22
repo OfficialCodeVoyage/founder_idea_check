@@ -72,6 +72,8 @@ export interface ModelDefaultsFor<G extends GatewayType> {
      * claims become facts is never a side effect of retuning chat names.
      */
     extract: GatewayModelIdMap[G];
+    /** Matches businesses for sale to an idea (lib/listings/). */
+    listings: GatewayModelIdMap[G];
     pdf: GatewayModelIdMap[G];
     chatImageCompatible: GatewayModelIdMap[G];
   };
@@ -95,6 +97,7 @@ const vercelDefaults = {
     chat: "openai/gpt-5-mini",
     title: "openai/gpt-5-nano",
     extract: "openai/gpt-5-nano",
+    listings: "openai/gpt-5-nano",
     pdf: "openai/gpt-5-mini",
     chatImageCompatible: "openai/gpt-4o-mini",
   },
@@ -167,6 +170,7 @@ const openrouterDefaults = {
     chat: "openai/gpt-5-mini",
     title: "openai/gpt-5-nano",
     extract: "openai/gpt-5-nano",
+    listings: "openai/gpt-5-nano",
     pdf: "openai/gpt-5-mini",
     chatImageCompatible: "openai/gpt-4o-mini",
   },
@@ -243,6 +247,7 @@ const openaiDefaults = {
     chat: "gpt-5-mini",
     title: "gpt-5-nano",
     extract: "gpt-5-nano",
+    listings: "gpt-5-nano",
     pdf: "gpt-5-mini",
     chatImageCompatible: "gpt-4o-mini",
   },
@@ -307,6 +312,7 @@ const openaiCompatibleDefaults = {
     chat: "gpt-5-mini",
     title: "gpt-5-nano",
     extract: "gpt-5-nano",
+    listings: "gpt-5-nano",
     pdf: "gpt-5-mini",
     chatImageCompatible: "gpt-4o-mini",
   },
@@ -368,6 +374,7 @@ const litellmDefaults = {
     chat: "openai/gpt-4o-mini",
     title: "openai/gpt-4o-mini",
     extract: "openai/gpt-4o-mini",
+    listings: "openai/gpt-4o-mini",
     pdf: "openai/gpt-4o-mini",
     chatImageCompatible: "openai/gpt-4o-mini",
   },
@@ -424,6 +431,7 @@ const anthropicDefaults = {
     chat: "claude-sonnet-5-5",
     title: "claude-haiku-5-5",
     extract: "claude-haiku-5-5",
+    listings: "claude-haiku-5-5",
     pdf: "claude-sonnet-5-5",
     chatImageCompatible: "claude-haiku-5-5",
   },

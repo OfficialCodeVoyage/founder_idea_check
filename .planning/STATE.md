@@ -1,19 +1,22 @@
 # Project State
-_Last updated: 2026-12-21 (`feat/listings-261221`)_
+_Last updated: 2026-12-22 (`feat/idea-screens-261221`)_
 
 <!-- This file is public. Nothing private goes here: no personal data, no local paths, no secrets. -->
 
 ## Current focus
 - Branch: `main`. IdeaGate (formerly Founder Idea Check) was released publicly on 2026-11-12. Every change now lands through a
   squash-merged pull request with a green `ci-success`.
-- In flight: market idea finding, approved by the owner on 2026-12-21. Spec and build order:
-  `docs/specs/market-idea-finding.md` (seven small pull requests, the gate safeguards first; the last one starts with a
-  paid run that needs its own yes).
+- In flight: market idea finding, `docs/specs/market-idea-finding.md`. Six of its seven pull requests are built: safeguards
+  (#52), sidecar reads (#53), storage (#54), quote check and scoring (#55), engine (#56) and the screens. **It is off
+  (`features.ideaFinding`) and has never run on a real model.** The seventh starts with a paid run that needs the owner's
+  own yes, measures the cost and the two thresholds, and only then switches it on.
+- The Reddit archive (Arctic Shift) answered HTTP 500 to every request on 2026-12-21 and 22. Its new reads have never been
+  answered live, and for most markets a run without it is weak. Try it again before the paid run.
 - Done 2026-12-21: businesses for sale (#51, rules in `docs/ADR/0006-businesses-for-sale-sources.md`). TrustMRR,
   Acquire.com and Flippa are built from their documentation and have not answered a real request yet: that needs a key
   for each. No security review has covered it (SWEEP-F56).
 - Next: the open Dependabot updates.
-- Waiting on owner: a TrustMRR key, to try that marketplace for real; TrustMRR's written permission before its listings
+- Waiting on owner: the yes for the paid idea-finding run, and what to do if the Reddit archive stays down; a TrustMRR key, to try that marketplace for real; TrustMRR's written permission before its listings
   may reach a model or a hosted copy.
 - Setup progress and the mapping table: `.planning/agent-setup.md`.
 

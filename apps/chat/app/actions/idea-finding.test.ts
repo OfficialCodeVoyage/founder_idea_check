@@ -57,6 +57,11 @@ vi.mock("@/lib/phases/runtime", () => ({
 import { config } from "@/lib/config";
 import { startIdeaFindingRun } from "./idea-finding";
 
+/** What the sidecar answers when it runs, before it is asked for anything. */
+function isHealthCheck(input: Parameters<typeof fetch>[0]) {
+  return String(input).endsWith("/v1/health");
+}
+
 const RUN_ID = "5b1c7e0a-0000-4000-8000-000000000001";
 const sidecar = vi.fn<typeof fetch>();
 
@@ -181,6 +186,25 @@ describe("startIdeaFindingRun, before anything is spent", () => {
   });
 });
 
+describe("startIdeaFindingRun, when the research service does not run", () => {
+  it.each([
+    ["nothing listens", () => Promise.reject(new Error("refused"))],
+    ["it fails", () => Promise.resolve(new Response("", { status: 500 }))],
+    ["something else listens", () => Promise.resolve(new Response("hello"))],
+  ])("spends nothing and says how to start it: %s", async (_, answer) => {
+    sidecar.mockImplementation(answer);
+    expect(await startIdeaFindingRun({ market: "hotels" })).toMatchObject({
+      detail: expect.stringContaining("docker compose up -d --wait research"),
+      status: "not-ready",
+    });
+    expect(sidecar.mock.calls.map(([input]) => isHealthCheck(input))).toEqual([
+      true,
+    ]);
+    expect(mocks.getLanguageModel).not.toHaveBeenCalled();
+    expect(mocks.deductCredits).not.toHaveBeenCalled();
+  });
+});
+
 describe("startIdeaFindingRun, once money is spent", () => {
   it("charges, and stores the same number of cents", async () => {
     const model = answers(PLAN);
@@ -235,7 +259,11 @@ describe("startIdeaFindingRun, once money is spent", () => {
   });
 
   it("charges a run that a later step ended, and stores nothing", async () => {
-    sidecar.mockRejectedValue(new Error("connection refused"));
+    sidecar.mockImplementation((input) =>
+      isHealthCheck(input)
+        ? Promise.resolve(Response.json({ ok: true }))
+        : Promise.reject(new Error("connection refused"))
+    );
     expect(await startIdeaFindingRun({ market: "hotels" })).toMatchObject({
       spentCents: 2,
       status: "failed",

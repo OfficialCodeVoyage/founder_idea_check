@@ -440,3 +440,26 @@ export function createSidecarCommunityCheck(config: SidecarConfig) {
     };
   };
 }
+
+const HEALTH_TIMEOUT_MS = 5000;
+const HealthSchema = z.object({ ok: z.literal(true) });
+
+/**
+ * Whether the sidecar answers at its address, for a caller about to spend money
+ * on something it needs. `GET /v1/health` is open and asks no source. The body is
+ * read, because a port where something listens is no proof. NEVER THROWS.
+ */
+export async function isSidecarRunning(
+  config: Pick<SidecarConfig, "baseUrl" | "fetchImpl">
+): Promise<boolean> {
+  const fetchImpl = config.fetchImpl ?? fetch;
+  const base = config.baseUrl.replace(TRAILING_SLASHES, "");
+  try {
+    const response = await fetchImpl(`${base}/v1/health`, {
+      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+    });
+    return response.ok && HealthSchema.safeParse(await response.json()).success;
+  } catch {
+    return false;
+  }
+}

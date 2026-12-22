@@ -33,6 +33,7 @@ import { loadPrompt } from "@/lib/phases/runtime";
 import {
   createSidecarCommunityCheck,
   createSidecarSignalFetcher,
+  isSidecarRunning,
 } from "@/lib/signals/sidecar";
 import { currentDeployment } from "@/tools/platform/deep-research/deployment-mode";
 
@@ -52,7 +53,10 @@ export type StartIdeaFindingRunResult =
   | { status: "disabled" }
   /** The market cannot be used. A whole sentence for the founder. */
   | { status: "invalid"; detail: string }
-  /** A key, a prompt file or a source is missing. Says what to set. */
+  /**
+   * A key, a prompt file or a source is missing, or the research service does not
+   * run. Says what to do about it.
+   */
   | { status: "not-ready"; detail: string }
   /** This user's run for another market has not ended yet. */
   | { status: "already-running"; market: string }
@@ -86,8 +90,9 @@ const MarketSchema = z
   .refine((text) => HAS_LETTER.test(text), EMPTY_MARKET);
 
 /**
- * Everything a run needs that can be known for free. Asked before anything is
- * spent: a missing key found by the second call would have cost the first.
+ * Everything a run needs that can be known without asking anybody. Looked at
+ * before anything is spent: a missing key found by the second call would have
+ * cost the first.
  */
 function prepareRun():
   | {
@@ -144,18 +149,27 @@ function prepareRun():
 
 type ReadyRun = Extract<ReturnType<typeof prepareRun>, { ok: true }>;
 
-/** One run with the real calls. Charged whatever becomes of it. */
+/** One run with the real calls. What it spends is charged whatever becomes of it. */
 async function runChargeAndSave(
   userId: string,
   market: string,
   { embeddings, input }: ReadyRun
 ): Promise<StartIdeaFindingRunResult> {
-  const cost = new CostAccumulator();
-  const modelId = config.ai.workflows.ideaFinding;
   const sidecar = {
     baseUrl: config.ai.tools.deepResearch.researchSidecarUrl,
     token: env.RESEARCH_SIDECAR_TOKEN,
   };
+  // The last free check. The plan is paid for before the first post is read, so
+  // without it a service that nobody started costs a cent to find out.
+  if (!(await isSidecarRunning(sidecar))) {
+    return {
+      status: "not-ready",
+      detail: `The research service is not running: nothing answered as it should at ${sidecar.baseUrl}. Start it with "docker compose up -d --wait research" and try again. To read Reddit it has to run outside the container: see "The research sidecar" in README-DEV.md. Nothing was spent.`,
+    };
+  }
+
+  const cost = new CostAccumulator();
+  const modelId = config.ai.workflows.ideaFinding;
 
   const outcome = await runIdeaFinding(
     {

@@ -39,6 +39,10 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
   message, not the assistant's (case, outer punctuation and an ellipsis aside), and share a telling word with the
   extractor's value. Words of agreement, quantity and filler are not telling, so "yes, that is exactly the problem"
   states nothing.
+- The first message of a picked project is a text the app wrote (`apps/chat/lib/idea-finding/pick-text.ts::PICK_TEXT`) and
+  the founder only sent. Its sentences are taken out before the founder's words are looked for, whatever their case and
+  line breaks, and no quote may reach across one (`founder-words.ts::typedPassages`). A sentence of it the founder changed
+  is refused whole, because which of its words are theirs cannot be told. What they add around it counts.
 - What is stored under a guarded key is the founder's quoted words, not the extractor's rewrite, so a fact never claims
   more than was said. A fact the founder has already stated is never replaced by a later sentence, only extended: by the
   extractor's sentence when it loses no telling word of the old statement and every other word in it is the founder's
@@ -72,6 +76,10 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
   as several, and a correction made in the chat stands after what it corrects. Correct on the facts screen replaces it.
 - The check on the extractor's joined sentence compares words, not meaning. One that puts the founder's own words into
   another order can still say something they did not.
+- A founder who writes a sentence of their own that is mostly one of the app's ("I plan interviews with people who might
+  never come") is refused as well, and has to say it in other words or on the facts screen.
+- Two other buttons send a text the app or a model wrote as the founder's message: a follow-up suggestion under a reply, and
+  "Plan how to find out" on the gate card. The check still takes those for the founder's words (SWEEP-F63).
 - Some agreement still passes: one that repeats a word of the suggestion ("yes, for most hotels"), or one in another
   language than English. What is stored is that sentence and nothing more, and the judge reads it as it stands. A quote cut
   out of a denial would pass too; the judge also reads the transcript.

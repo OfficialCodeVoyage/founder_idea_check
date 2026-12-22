@@ -230,6 +230,8 @@ Then:
      founder's own message. The extractor also reads the assistant's reply, so an interviewer repeating the suggestion
      would otherwise launder it, as that fact or as another. The words must also share a telling word with the value:
      agreement at any length ("yes, that is exactly the problem") is found in the founder's turn, but it states nothing.
+     The idea-box text of a pick is not the founder's either (`founder-words.ts::typedPassages`, PR 6): its sentences are
+     taken out first, a changed one is refused whole, no quote reaches across one, and what the founder adds counts.
    - The stored value is those words, never the extractor's rewrite, which can claim more than was said.
    - A fact the founder has already stated is extended, never replaced (PR 3, `founder-words.ts::extendStatement`): a
      later sentence that shares one word would otherwise wipe it out. The extractor's sentence is taken when it keeps

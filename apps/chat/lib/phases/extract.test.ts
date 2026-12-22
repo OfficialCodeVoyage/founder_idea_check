@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PICK_TEXT } from "@/lib/idea-finding/pick-text";
 import { PHASE_ONE } from "./definitions";
 import {
   buildExtractionPrompt,
@@ -360,6 +361,59 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
     expect(result.skipped).toEqual([
       { key: "problem_statement", why: "not-stated-by-founder" },
     ]);
+  });
+
+  it("does not take the text the app put in the idea box for the founder's", () => {
+    // "Pick this problem" writes the first message and the founder only sends it.
+    const store = (value: string, evidence: string, founder: string) =>
+      reconcileFacts(
+        suggested,
+        [fact("problem_statement", value, 95, evidence)],
+        { guarded: true, turn: turnOf(founder) }
+      ).updates.map((update) => update.value);
+    const POSTS = "Social media managers lose hours scheduling posts";
+    const INTERVIEWS = "Recruiters lose hours on interviews";
+    const PICKED = "I picked a problem from public posts";
+
+    for (const [value, evidence, founder] of [
+      [POSTS, PICKED, PICK_TEXT],
+      [INTERVIEWS, "help me plan interviews", PICK_TEXT],
+      ["Writers look for words", "I say both in my own words", PICK_TEXT],
+      [POSTS, PICKED, PICK_TEXT.replaceAll("\n", " ").toUpperCase()],
+      // A quote may not reach across a sentence of ours.
+      [POSTS, `${PICKED} … I run a shop`, `${PICK_TEXT} I run a shop.`],
+      [
+        "Shops lose hours on posts",
+        "I run a shop … It takes hours",
+        `I run a shop. ${PICK_TEXT} It takes hours.`,
+      ],
+      // Changed by the founder, and still mostly ours.
+      [
+        POSTS,
+        "I picked a problem from public Reddit posts",
+        PICK_TEXT.replace("public posts", "public Reddit posts"),
+      ],
+      [
+        INTERVIEWS,
+        "help me plan some interviews",
+        PICK_TEXT.replace("plan interviews", "plan some interviews"),
+      ],
+    ]) {
+      expect(store(value, evidence, founder)).toEqual([]);
+    }
+
+    // What the founder adds counts, also in words the text uses.
+    for (const [value, said, founder] of [
+      [POSTS, "scheduling posts takes me hours", `${PICK_TEXT}\n%`],
+      [INTERVIEWS, "Interviews are the problem", `${PICK_TEXT} %.`],
+      [
+        INTERVIEWS,
+        "Rescheduling interviews eats my mornings",
+        `%. ${PICK_TEXT}`,
+      ],
+    ]) {
+      expect(store(value, said, founder.replace("%", said))).toEqual([said]);
+    }
   });
 
   it("refuses the assistant's words under ANOTHER key while the project is guarded", () => {

@@ -37,7 +37,10 @@ paths:
 - **A guarded project stores only the founder's own words** (ADR-0007): under every key until `problem_statement` and
   `target_user` are both established, then under those two for good. `extract.ts::guardedKeys` decides which, for the
   prompt and for `reconcileFacts`, which checks each such write with `founder-words.ts::founderWordsFor`, because the
-  extractor also reads the assistant repeating the suggestion, and stores the quote, not the extractor's value. An
+  extractor also reads the assistant repeating the suggestion, and stores the quote, not the extractor's value. The text
+  the app puts in the idea box (`lib/idea-finding/pick-text.ts::PICK_TEXT`) is sent as a user message and is not the
+  founder's words: `founder-words.ts::typedPassages` takes it out first, and a changed sentence of it is refused whole. A
+  new button that sends a text of ours in a guarded project needs the same (two do not have it yet: SWEEP-F63). An
   established fact is only ever extended (`founder-words.ts::extendStatement`), never replaced by a later sentence.
   Guarded is `Project.startedFromSuggestion`, never worked out from the facts or from
   `ProblemCandidate.pickedProjectId`: both can be deleted. An unguarded project must never reach the check. Guards:

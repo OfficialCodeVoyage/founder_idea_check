@@ -119,16 +119,26 @@ Then:
 2. `evaluateGate` leaves `idea-finding` facts out of `factCount`: a project holding only them BLOCKs `no-facts-yet`.
 3. `decideGate` gains `suggestedOnlyCriteria`, ids that `evaluateGate` works out (`GateCriterionMeta` has no fact key):
    a criterion that names a fact (`artifact-exists`, or `metric-threshold` by its metric) which is `idea-finding` drops from
-   `met` to `partial` (gap: "the founder's own statement of <key>"), and a blocking partial BLOCKs.
-   `tolerateBlockingPartials` never applies to it.
-4. The founder's words take over, and only theirs:
-   - `extract.ts::reconcileFacts` lets an extraction replace an `idea-finding` fact in its own branch, before the
-     "unchanged" and confidence tests, but only when its `evidence` is found (after `norm`) in the founder's own turn.
-     It also reads the assistant's reply, so an interviewer repeating the suggestion would otherwise launder it. The new
-     value must also share a word with that evidence: a founder's "yes" to the suggestion is found in their turn, but it
-     states nothing, and would otherwise store the suggestion as their words.
+   `met` to `partial`, and a blocking partial BLOCKs. `tolerateBlockingPartials` never applies to it. Whatever label the
+   judge gave, the gap is "the founder's own statement of <key>" and the question asks for the founder's own words: the
+   judge's own question may be a yes/no one about the suggestion, whose answer never counts.
+4. The founder's words take over, and only theirs. The project is **guarded**, and then:
+   - `extract.ts::reconcileFacts` stores an extraction, under any key, only when `founder-words.ts::founderWordsFor` finds
+     the founder's own words behind it. Each part of the `evidence` (split at an ellipsis; compared after `norm`, without
+     case, outer punctuation or a leading "USER:") must stand in the founder's own message. The extractor also reads the
+     assistant's reply, so an interviewer repeating the suggestion would otherwise launder it, as that fact or as another.
+     The words must also share a telling word with the value: agreement at any length ("yes, that is exactly the problem")
+     is found in the founder's turn, but it states nothing.
+   - The stored value is those words, never the extractor's rewrite, which can claim more than was said.
+   - An `idea-finding` fact is replaced before the "unchanged" and confidence tests. A refused fact is logged by key.
    - `buildExtractionPrompt` says "do not repeat unchanged". When such a fact is present, and only then, it adds: emit
-     the founder's restatement even if the value is the same, in their words, and nothing for a bare agreement.
+     the founder's restatement even if the value is the same, quote every fact from the founder, and nothing for a bare
+     agreement.
+   - **Guarded for good (PR 3, with `pickCandidate`, the first code that can write the origin).** PR 1 passes `guarded` when
+     a stored fact is a suggestion. That ends when the last one is replaced or deleted, and the interviewer has read them
+     all. So a project that a `ProblemCandidate.pickedProjectId` points to stays guarded for its whole life: that PR feeds it
+     to `reconcileFacts` and to the extraction prompt, with a test that both suggestions replaced, or both deleted, still
+     leave the project guarded. Deleting a run must not lift the guard, if a later version adds that.
    - `lib/db/fact-upsert.ts::PROJECT_FACT_UPSERT_SET` never writes `origin`, so the row would stay `idea-finding` and
      BLOCK for ever. It must turn that value into `extracted` and leave the others alone.
    - Correct on the facts screen also works: `correctProjectFact` makes the fact the founder's.
@@ -201,18 +211,19 @@ refused.
 4. `gate.test.ts`: with only those facts, a stub judge saying all `met` still BLOCKs (`no-facts-yet`); with one
    extracted fact added, `problem-statement` is `partial`. `extract.test.ts`: the founder's words replace an
    `idea-finding` fact, the assistant's do not. `fact-upsert.test.ts`: the origin changes with them. `runtime.test.ts`:
-   the marker reaches the judge and the extractor.
+   the marker reaches the judge and the extractor, and beside a suggestion only the founder's words are stored.
 5. Another user's run or candidate answers "not found"; `spentCents` equals the drop in `UserCredit.credits`.
 6. `bun run verify`, `bun run test:unit` and the sidecar's pytest pass.
 
 ## Build order (seven small PRs; each leaves `main` working and passes `verify` and its tests)
 1. **Origin safeguards:** rules 1–6, `norm` (`lib/utils/norm.ts`), fact row, migration `0056`, ADR-0007, `CONTEXT.md`,
-   `docs/DATABASE.md`, `.claude/rules/phases-gate.md`. Nothing writes the origin yet. *Verify:* "Done when" 4 and the export tests; replay
-   the chain on a throwaway database.
+   `docs/DATABASE.md`, `.claude/rules/phases-gate.md`. Nothing writes the origin yet. *Verify:* "Done when" 4 and the
+   export tests; replay the chain on a throwaway database.
 2. **Sidecar:** the options, `thread_id`, `/v1/communities`, `apps/research/README.md`, `THIRD_PARTY-research.md`, the
    route list in `docs/ARCHITECTURE.md`. Requests without the new options behave as today. *Verify:* pytest, no network.
 3. **Storage:** the stored shapes (`types.ts`), both tables, migration `0057`, the queries, `docs/DATABASE.md`,
-   `CONTEXT.md`. *Verify:* replay; there, another user's id finds nothing and a second pick adds no project.
+   `CONTEXT.md`, and the lasting guard (rule 4). *Verify:* replay; there, another user's id finds nothing and a second pick
+   adds no project; the guard's test.
 4. **Pure core:** plan schema, relevance, clustering, `verifyQuote`, `scoreCandidate`, the module's row in
    `docs/ARCHITECTURE.md`. *Verify:* "Done when" 2.
 5. **Run engine:** steps, time limits, model calls, spend, lane report, the flag (off), and

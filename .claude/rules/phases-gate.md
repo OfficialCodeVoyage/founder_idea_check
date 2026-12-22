@@ -29,11 +29,14 @@ paths:
   Guards: `lib/phases/extract.test.ts`, `lib/db/fact-assertion.test.ts`.
 - **A suggestion (`origin` `idea-finding`) never counts** (ADR-0007). Anything that counts facts or builds on them asks
   `types.ts::countsAsEstablished`. `evaluateGate` leaves suggestions out of `factCount`, and `decideGate` drops a criterion
-  that rests on one from `met` to `partial`, never tolerated. Only the founder's own words replace one:
-  `extract.ts::reconcileFacts` checks the evidence against the founder's message in code, because the extractor also reads
-  the assistant repeating the suggestion. A new origin goes in `types.ts::FACT_ORIGINS` and needs a migration for
-  `ProjectFact_origin_known`. Guards: `gate.test.ts` ("a suggestion never counts"), `extract.test.ts`,
-  `lib/db/fact-upsert.test.ts`.
+  that rests on one from `met` to `partial`, never tolerated, and asks for the founder's own words whatever the judge asked.
+  A new origin goes in `types.ts::FACT_ORIGINS` and needs a migration for `ProjectFact_origin_known`. Guards:
+  `gate.test.ts` ("a suggestion never counts"), `lib/db/fact-upsert.test.ts`.
+- **A guarded project stores only the founder's own words, under every key** (ADR-0007). `extract.ts::reconcileFacts` checks
+  each write with `founder-words.ts::founderWordsFor`, because the extractor also reads the assistant repeating the
+  suggestion, and stores the quote, not the extractor's value. Guarded is read off the stored facts until the pick makes it
+  last. An unguarded project must never reach the check. Guards: `extract.test.ts` ("only the founder's words replace a
+  suggestion"), `runtime.test.ts`.
 - **`origin` must survive every mapping from a fact row to a model prompt** (Incident 5): `runPostTurnPhasePass`
   feeds the judge and the extractor, `toStoredFacts` the per-turn block, `toExportFacts` the export. A marker the
   judge never receives is decoration. Guards: `lib/phases/runtime.test.ts` ("provenance reaches the models"), `gate.test.ts`.

@@ -3,8 +3,8 @@
 ## Status
 Accepted — 2026-12-21. Extends ADR-0003. Enforced by: the CHECK `ProjectFact_origin_known`, the exhaustive `switch` in
 `apps/chat/lib/phases/gate.ts::renderFacts`, and the tests `gate.test.ts` ("a suggestion never counts"), `extract.test.ts`
-("only the founder's words replace a suggestion") and `runtime.test.ts` (the marker reaches the models) in
-`apps/chat/lib/phases/`, `apps/chat/lib/db/fact-upsert.test.ts`, and `documents.test.ts` and `handoff.test.ts` in
+("only the founder's words replace a suggestion") and `runtime.test.ts` (the marker reaches the models, and only the
+founder's words are stored) in `apps/chat/lib/phases/`, `apps/chat/lib/db/fact-upsert.test.ts`, and `documents.test.ts` and `handoff.test.ts` in
 `apps/chat/lib/export/`.
 
 ## Context
@@ -24,20 +24,33 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
 - Every model that reads the fact list is told: "suggested by market idea finding from public posts; not stated by the
   founder; not evidence".
 - The gate does not rely on the judge obeying that. Suggestions are not in `factCount`, and a criterion whose fact is only
-  a suggestion can never be `met`: it drops to `partial`, which BLOCKs, and no tolerance setting lets it through.
-- Only the founder's own words replace a suggestion. The extractor's evidence must be found word for word in the founder's
-  message, not the assistant's, and the new value must share a word with it, so "yes" to a suggestion read out loud states
-  nothing. The upsert then changes `idea-finding` to `extracted`. Correct on the facts screen makes the fact the founder's.
+  a suggestion can never be `met`: it drops to `partial`, which BLOCKs, and no tolerance setting lets it through. Its
+  question is always "in your own words", never the judge's, whose yes/no question could not be answered in a way that counts.
+- A project that started from a suggestion is guarded: an extraction is stored only when the founder said it, under any
+  key, because the interviewer repeats the suggestion and it would otherwise come back as another fact
+  (`apps/chat/lib/phases/founder-words.ts`). The quoted evidence must stand in the founder's own message, not the
+  assistant's (case, outer punctuation and an ellipsis aside), and share a telling word with the extractor's value. Words
+  of agreement, quantity and filler are not telling, so "yes, that is exactly the problem" states nothing.
+- What a guarded project stores is the founder's quoted words, not the extractor's rewrite, so a fact never claims more
+  than was said. The upsert then changes `idea-finding` to `extracted`. Correct on the facts screen makes the fact the
+  founder's.
+- Guarded is true today while any stored fact is a suggestion. The pull request that adds the pick makes it permanent for
+  the project, from `ProblemCandidate.pickedProjectId`. Nothing can write the origin before that.
 - What is built from facts leaves suggestions out: the persona, the simulation, and the count that decides whether a
   project can be exported. Where a suggestion is shown (facts screen, canvas, exported documents) it is marked, and it has
   no confidence band, because its number (40) is the system's.
 
 ## Consequences
 - A project that starts from idea finding starts its gate from zero, as every other project does.
-- A true restatement can be missed: the extractor answered in another language than the founder, or the text is in a script
-  written without spaces. The suggestion then stays and the phase stays closed. The facts screen is the way through.
-- The word check stops a bare agreement, not every one. "Yes, night audit is slow" states something, and the extractor may
-  still write a fuller value than the founder said. That is true of every extracted fact, and the judge reads the transcript.
+- A true statement can be missed: the extractor's value shares no telling word with the quote (another language, a synonym,
+  a script written without spaces), or the answer is only "IT" or "US", which read as "it" and "us". The phase then stays
+  closed. The facts screen is the way through.
+- In a guarded project, a fact the extractor works out instead of quoting is refused (a validation score it multiplied, a
+  type of evidence it named). The founder says it or enters it.
+- Facts in a guarded project read as quotes, not as tidy sentences, also in the export.
+- Some agreement still passes: one that repeats a word of the suggestion ("yes, for most hotels"), or one in another
+  language than English. What is stored is that sentence and nothing more, and the judge reads it as it stands. A quote cut
+  out of a denial would pass too; the judge also reads the transcript.
 - Pressing Correct and saving the suggested wording unchanged makes it the founder's assertion. ADR-0003 already accepts
   this: it is marked as asserted and weighed as such.
 - The origin value stays in the database once used, so turning the feature off does not remove it.

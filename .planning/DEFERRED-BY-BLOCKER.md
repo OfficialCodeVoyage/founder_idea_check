@@ -353,6 +353,11 @@ Six files under `apps/chat/lib/listings/` changed after the last code review, to
 `app/actions/scan-listings.ts` and `lib/listings/` send founders' words and operators' keys to other sites and show sellers' text. The code reviews looked at ownership checks, links, prompt injection and keys in messages, but `/security-review` was not run.
 **Clearing condition:** `/security-review` runs over those files and its findings are fixed or registered.
 
+### SWEEP-F57 — A fact card on the project canvas cuts its own text
+**Raised:** 2026-12-21, `feat/idea-origin-safeguards-261221`, seen in the browser during the review. **Status:** OPEN (low)
+When a fact's value needs two lines, the card cuts the title and the second line of the value, on desktop and phone, for every fact (`components/canvas/canvas-nodes.tsx::NodeShell`). From the code, not measured: every card has one fixed height (`lib/ultraplan/graph.ts::NODE_HEIGHT`, 112), which is less than a fact card with two value lines needs.
+**Clearing condition:** a fact card with a two-line value shows its title and both lines in full, on desktop and phone.
+
 <!-- Entry shape:
 ### SWEEP-F1 — <one-line title>
 **Raised:** YYYY-MM-DD, <branch / context>. **Status:** OPEN

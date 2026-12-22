@@ -28,6 +28,9 @@ paths:
 - **`ProjectFact.origin` and `correctedAt` move together** (`ProjectFact_origin_coherent`: founder ⇔ corrected;
   ADR-0003). Provenance is never inferred from `sourceMessageId IS NULL`. Guard: `lib/db/fact-assertion.test.ts`.
   `ProjectFact_origin_known` limits the values to `lib/phases/types.ts::FACT_ORIGINS`: change both together (ADR-0007).
+- **Only `idea-finding-queries.ts::pickCandidate` writes the origin `idea-finding`, and it sets
+  `Project.startedFromSuggestion` in the same transaction** (ADR-0007). Nothing clears that mark, and code that ever copies a
+  project must copy it: without it the assistant can turn a suggestion into a fact. No test reaches the database.
 - **`SimulationRun.usable` NULL means "not assessed", never false** (`SimulationRun_assessment_coherent`, Incident 1).
   Readers narrow on `null` first; `!usable` folds the two states together. Guard: the CHECK only, no test.
 - Schema or migration change → update `docs/DATABASE.md` in the same commit.

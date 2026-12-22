@@ -218,3 +218,81 @@ export function founderWordsFor(
   }
   return null;
 }
+
+/**
+ * Words that change nothing about a statement when they are said again around
+ * it. MUCH shorter than `UNTELLING_WORDS`: a word that is not here counts as
+ * something new, so what is missing costs a repeated sentence and what is wrongly
+ * here costs a correction. No negation, no quantity, no time, no past tense.
+ */
+const EMPTY_WORDS: ReadonlySet<string> = new Set(
+  "yes yeah yep yup ok okay sure right correct exactly exact precisely true indeed absolutely definitely totally certainly clearly agree agreed well really very quite actually basically oh ah hm hmm um uh thanks thank please a an the and is are be do does have has it its this that these those they their i me my we us our you your".split(
+    " "
+  )
+);
+/** In a stored statement: leaving one out says something else. */
+const TURNING_WORDS =
+  /^(?:not|no|never|none|nobody|nothing|neither|nor|without|cannot|hardly|barely|rarely|seldom|only|except|unless)$/;
+const NOT_SHORTENED = /n't(?![\p{L}\p{N}])/gu;
+/** A number with everything that stands against it ("$300", "20%", "3.5"), a sign alone, or a word. */
+const SAID_WORD = new RegExp(
+  `\\S*\\p{N}\\S*|[\\p{Sc}%<>~\u2248\u2264\u2265]|[${WORD_CHARS}]+`,
+  "gu"
+);
+const AFTER_NUMBER = /[.,;:!?)\]}"']+$/;
+
+/** The words of a statement in order, without the empty ones. */
+function saidWords(text: string): string[] {
+  const words =
+    norm(text).toLowerCase().replace(NOT_SHORTENED, " not").match(SAID_WORD) ??
+    [];
+  return words
+    .map((word) => word.replace(AFTER_NUMBER, "").replace(PLURAL_S, ""))
+    .filter((word) => word.length > 0 && !EMPTY_WORDS.has(word));
+}
+
+/**
+ * PURE. Does `stored` say this already? Only when every word of it stands there
+ * in the same order, and no word that turns the statement round is left out:
+ * "auditors trust the totals" is not in "auditors do not trust the totals".
+ */
+function isSaidAlready(words: string, stored: string): boolean {
+  const said = saidWords(words);
+  const known = saidWords(stored);
+  let next = 0;
+  for (const word of known) {
+    if (word === said[next]) {
+      next += 1;
+    }
+  }
+  return (
+    next === said.length &&
+    known.every((word) => !TURNING_WORDS.test(word) || said.includes(word))
+  );
+}
+
+const SENTENCE_END = /[.!?]$/;
+
+/**
+ * PURE. An established statement with what the founder has now added after it, or
+ * null when they added nothing.
+ *
+ * For a guarded key that already holds a fact. Writing only the new words there
+ * would lose the old ones: "the night audit is done by a temp at weekends" is
+ * about the same thing as "night audit takes me three hours a night", and does
+ * not replace it. A correction stands beside what it corrects, and the judge
+ * reads both.
+ *
+ * The extractor's own sentence is never used to join the two, although it would
+ * read better. No comparison of words can show that a rewrite still says the
+ * same: it can drop a "not", swap who does what, or turn 20 into 20%.
+ *
+ * `words` is what `founderWordsFor` found.
+ */
+export function extendStatement(stored: string, words: string): string | null {
+  if (isSaidAlready(words, stored)) {
+    return null;
+  }
+  const extended = `${stored}${SENTENCE_END.test(stored) ? "" : "."} ${words}`;
+  return extended.length <= MAX_EXTRACTED_VALUE ? extended : null;
+}

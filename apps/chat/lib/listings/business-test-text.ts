@@ -59,7 +59,7 @@ function businessOf(kind: string | null): string {
  * Without a usable sentence the interviewer is told to ask, because it cannot
  * open the link.
  *
- * It starts with the business, because `components/chat/idea-name.ts` names the
+ * It starts with the business, because `lib/idea-name.ts` names the
  * project after the first words.
  */
 export function businessTestText({

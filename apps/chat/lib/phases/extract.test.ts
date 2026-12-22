@@ -137,6 +137,7 @@ describe("buildExtractionPrompt", () => {
     personaPrompt: "PERSONA",
     turn: [{ role: "user" as const, text: "dog walkers lose keys constantly" }],
     knownFacts: [] as KnownFact[],
+    guarded: false,
   };
 
   it("names the permitted vocabulary so out-of-vocabulary keys are discouraged", () => {
@@ -164,6 +165,7 @@ describe("extractFacts — never breaks the stream", () => {
     personaPrompt: "PERSONA",
     turn: [{ role: "user" as const, text: "hi" }],
     knownFacts: [] as KnownFact[],
+    guarded: false,
   };
 
   it("returns sanitized facts from a fake extractor", async () => {
@@ -420,6 +422,95 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
     ).toEqual(repeated);
   });
 
+  describe("a fact the founder has already stated", () => {
+    const STORED =
+      "Night audit takes me three hours a night matching receipts by hand";
+    const SAID = "the night audit is done by a temp at weekends";
+    const stated: KnownFact[] = [
+      { key: "problem_statement", value: STORED, confidence: 80 },
+      { key: "target_user", value: "Night auditors", confidence: 80 },
+    ];
+    const reconcile = (
+      value: string,
+      said = SAID,
+      existing = stated,
+      confidence = 80
+    ) =>
+      reconcileFacts(
+        existing,
+        [fact("problem_statement", value, confidence, said)],
+        { guarded: true, turn: turnOf(said) }
+      );
+
+    it.each([
+      {
+        what: "adds the new words when the extractor kept only those",
+        value: "The night audit is done by a temp at weekends",
+        stored: `${STORED}. ${SAID}`,
+      },
+      {
+        what: "adds the words when the extractor joined the two itself",
+        value: `${STORED}, and is done by a temp at weekends`,
+        stored: `${STORED}. ${SAID}`,
+      },
+      {
+        what: "adds the words when the sentence says something nobody said",
+        value: `${STORED}, and a temp at weekends loses receipts`,
+        stored: `${STORED}. ${SAID}`,
+      },
+      {
+        what: "adds the words when the sentence turns the statement round",
+        value: `${STORED}, but never with a temp at weekends`,
+        stored: `${STORED}. ${SAID}`,
+      },
+    ])("$what", ({ value, stored }) => {
+      const result = reconcile(value);
+
+      expect(result.updates.map((f) => f.value)).toEqual([stored]);
+    });
+
+    it.each([
+      ["The totals are not trusted", "they check the PMS totals twice"],
+      ["Auditors do not trust PMS totals", "auditors trust the PMS totals"],
+      ["Auditors can trust PMS totals", "auditors can't trust the PMS totals"],
+      ["Managers trust auditors", "auditors trust managers"],
+      [
+        "Night audit takes three hours",
+        "night audit is not a problem any more",
+      ],
+      ["Night audit is a problem", "the night audit was a problem"],
+      ["Some hotels lose receipts", "sometimes hotels lose receipts"],
+      ["The audit gets 20 receipts wrong", "the audit gets 20% receipts wrong"],
+      ["The audit costs up to 300", "the audit costs up to $300"],
+    ])("keeps %j and adds %j, however sure the extractor is", (old, said) => {
+      const result = reconcile(
+        "The auditors trust the audit, the hotels and their PMS totals",
+        said,
+        [{ ...stated[0], value: old }, stated[1]],
+        50
+      );
+
+      expect(result.updates).toMatchObject([
+        { value: `${old}. ${said}`, confidence: 80 },
+      ]);
+    });
+
+    it("is left as it is when the new words add nothing, or do not fit", () => {
+      const nothingNew = "yes, the night audit takes hours";
+      const full = `Night audit ${"x".repeat(1960)}`;
+
+      for (const result of [
+        reconcile("Night audit takes hours", nothingNew),
+        reconcile(SAID, SAID, [{ ...stated[0], value: full }, stated[1]]),
+      ]) {
+        expect(result.updates).toEqual([]);
+        expect(result.skipped).toEqual([
+          { key: "problem_statement", why: "unchanged" },
+        ]);
+      }
+    });
+  });
+
   it("keeps the founder's statement when the extractor also quotes the assistant", async () => {
     const theirs = fact(
       "problem_statement",
@@ -428,10 +519,11 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
       "Our night audit eats two hours"
     );
     const facts = [fact("problem_statement", ASSISTANT, 90, ASSISTANT), theirs];
-    const read = (knownFacts: KnownFact[]) =>
+    const read = (knownFacts: KnownFact[], guarded = false) =>
       extractFacts(
         { extract: () => Promise.resolve({ facts }) },
         {
+          guarded,
           knownFacts,
           personaPrompt: "PERSONA",
           phase: PHASE_ONE,
@@ -440,6 +532,8 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
       );
 
     expect(await read(suggested)).toEqual([theirs]);
+    // Both suggestions deleted: only the project's own mark is left.
+    expect(await read([], true)).toEqual([theirs]);
     expect(await read([])).toEqual([facts[0]]);
   });
 

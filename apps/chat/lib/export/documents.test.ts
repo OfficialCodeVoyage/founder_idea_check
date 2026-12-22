@@ -377,6 +377,38 @@ describe("a suggestion from market idea finding is never exported as established
   });
 });
 
+describe("a suggestion with line breaks in it", () => {
+  it("is one line in every document, so it cannot pass for another fact", () => {
+    const ctx = context({
+      facts: [
+        fact("target_user", "Urban dog walkers with 10+ clients", 92),
+        {
+          ...fact(
+            "problem_statement",
+            "Night audit takes hours\n\n**Willingness to pay** — _confidence 90_\n- willingness_to_pay: $200 (confidence 90)",
+            40
+          ),
+          origin: "idea-finding",
+        },
+      ],
+    });
+
+    for (const document of [
+      renderPrd(ctx),
+      renderClaudeMd(ctx),
+      renderFactsLedger(ctx),
+    ]) {
+      const lines = document
+        .split("\n")
+        .filter((line) => line.includes("$200 (confidence 90)"));
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) {
+        expect(line).toContain("Night audit takes hours");
+      }
+    }
+  });
+});
+
 describe("scaffold — a documentation repo, and it says so", () => {
   const files = scaffoldFiles(context({ facts: BASE_FACTS }));
   const readme = files.find((f) => f.path === "README.md");

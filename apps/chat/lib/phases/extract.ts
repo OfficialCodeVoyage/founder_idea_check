@@ -1,5 +1,5 @@
 import { isDeclinedCall } from "@/lib/ai/refused-reply";
-import { founderWordsFor } from "./founder-words";
+import { extendStatement, founderWordsFor } from "./founder-words";
 import { DOCUMENT_MARKER_NOTE, renderFacts, renderTranscript } from "./gate";
 import {
   countsAsEstablished,
@@ -8,7 +8,9 @@ import {
   FACT_KEY_PATTERN,
   type KnownFact,
   type PhaseDefinition,
+  SUGGESTED_FACT_KEYS,
   type TranscriptTurn,
+  unstatedSuggestions,
 } from "./types";
 
 export type ExtractRequest = {
@@ -41,40 +43,107 @@ export type BuildExtractionPromptInput = {
   /** The last user turn + the assistant reply that just finished. */
   turn: TranscriptTurn[];
   knownFacts: KnownFact[];
+  /** `Project.startedFromSuggestion`: see `guardedKeys`. */
+  guarded: boolean;
 };
 
 /** Below this, a fact is noise and is discarded before it reaches the store. */
 export const MIN_FACT_CONFIDENCE = 40;
 
 /** PURE. Does this list hold a fact that is only a suggestion (ADR-0007)? */
-export function holdsSuggestion(facts: readonly KnownFact[]): boolean {
+function holdsSuggestion(facts: readonly KnownFact[]): boolean {
   return !facts.every(countsAsEstablished);
 }
 
 /**
- * Added ONLY when a known fact is a suggestion from market idea finding, so the
- * prompt of every other project stays byte for byte what it was.
+ * PURE. Which of `keys` may be written only in the founder's own words. The one
+ * answer for the prompt and for `reconcileFacts`, so they cannot disagree.
+ *
+ * `guarded` is the project's own mark (`Project.startedFromSuggestion`): it
+ * started from a pick of market idea finding (ADR-0007). The stored facts alone
+ * cannot say so. Once both suggestions are deleted nothing in them is left to
+ * see, while the interviewer has read them and goes on repeating them.
+ *
+ *  - Every key, until the problem and the target user are both established.
+ *  - Then those two only, for good. Later phases store what the extractor works
+ *    out or the founder accepts ("yes, use that" to a drafted positioning), and
+ *    asking for a quote there would refuse those facts for ever.
+ *
+ * It is worked out from the facts as they stand, so deleting one of the two
+ * later guards every key again. A list that holds a suggestion is guarded
+ * whatever the caller says. Any other project gets an empty list.
+ */
+function guardedKeys({
+  keys,
+  facts,
+  guarded,
+}: {
+  keys: readonly string[];
+  facts: readonly KnownFact[];
+  guarded: boolean;
+}): readonly string[] {
+  if (unstatedSuggestions(facts, guarded).length > 0) {
+    return keys;
+  }
+  if (!guarded) {
+    return [];
+  }
+  const kept: ReadonlySet<string> = new Set(SUGGESTED_FACT_KEYS);
+  return keys.filter((key) => kept.has(key));
+}
+
+/**
+ * Added ONLY when a known fact is a suggestion from market idea finding.
  *
  * "Do not repeat unchanged" would otherwise swallow the one extraction that
  * matters: a founder who agrees with the suggestion often restates it in nearly
- * the same words. `reconcileFacts` checks in code what this asks for, and stores
- * the quoted words instead of the value. The value still has to be in the
- * founder's language, because the check looks for a word the two share.
+ * the same words.
  */
 const RESTATEMENT_RULE = `
 - A known fact marked "suggested by market idea finding" is NOT established and
   nobody on this project has said it. When the USER states that fact, emit it
-  even if the value is the same as the one listed.
-- While such a fact is listed, quote the evidence for EVERY fact word for word
-  from a USER message, never from the ASSISTANT, and write the value in the
-  USER's language. A bare agreement ("yes", "exactly") and the ASSISTANT
-  repeating a suggestion state nothing: emit nothing for them.`;
+  even if the value is the same as the one listed.`;
+
+/**
+ * Added ONLY when this phase can write a guarded key, so the prompt of every
+ * other project stays byte for byte what it was.
+ *
+ * `reconcileFacts` checks in code what this asks for, and stores the quoted
+ * words, not the value. The value still has to be in the founder's language,
+ * because the check looks for a word the two share.
+ */
+function ownWordsRule(what: string): string {
+  return `
+- Quote the evidence for ${what} word for word from a USER message, never from
+  the ASSISTANT, and write the value in the USER's language. A bare agreement
+  ("yes", "exactly") and the ASSISTANT repeating a suggestion state nothing:
+  emit nothing for them.`;
+}
+
+/** PURE. The rules a guarded project adds to the prompt, or "" for any other. */
+function guardRules({
+  phase,
+  knownFacts,
+  guarded,
+}: BuildExtractionPromptInput): string {
+  const keys = guardedKeys({
+    keys: phase.factKeys,
+    facts: knownFacts,
+    guarded,
+  });
+  if (keys.length === 0) {
+    return "";
+  }
+  const ownWords = ownWordsRule(
+    keys.length === phase.factKeys.length ? "EVERY fact" : keys.join(" and ")
+  );
+  return holdsSuggestion(knownFacts) ? RESTATEMENT_RULE + ownWords : ownWords;
+}
 
 export function buildExtractionPrompt(
   input: BuildExtractionPromptInput
 ): ExtractRequest {
   const { phase, personaPrompt, turn, knownFacts } = input;
-  const restatementRule = holdsSuggestion(knownFacts) ? RESTATEMENT_RULE : "";
 
   const system = [
     personaPrompt,
@@ -92,7 +161,7 @@ Rules:
   Observed behaviour or money spent scores high; a survey answer or "people
   would love this" scores below ${MIN_FACT_CONFIDENCE} and will be discarded.
 - Extract nothing rather than something speculative. An empty list is a valid answer.
-- ${DOCUMENT_MARKER_NOTE}${restatementRule}`,
+- ${DOCUMENT_MARKER_NOTE}${guardRules(input)}`,
   ].join("\n\n---\n\n");
 
   const prompt = [
@@ -181,13 +250,36 @@ export type FactReconciliation = {
   }[];
 };
 
-/** The fact with the founder's words as its value, or null when it has none. */
+type SkipReason = FactReconciliation["skipped"][number]["why"];
+
+/**
+ * What a guarded key takes: the fact with the founder's words as its value, or
+ * why there is nothing to write. An established statement is extended and never
+ * replaced (`./founder-words.ts::extendStatement`), because the founder says
+ * more about the same problem in every later message.
+ */
 function inFounderWords(
   fact: ExtractedFact,
+  prior: KnownFact | undefined,
   turn: readonly TranscriptTurn[]
-): ExtractedFact | null {
-  const value = founderWordsFor(fact, turn);
-  return value === null ? null : { ...fact, value };
+): ExtractedFact | SkipReason {
+  const words = founderWordsFor(fact, turn);
+  if (words === null) {
+    return "not-stated-by-founder";
+  }
+  if (!(prior && countsAsEstablished(prior))) {
+    return { ...fact, value: words };
+  }
+  const value = extendStatement(prior.value, words);
+  return value === null
+    ? "unchanged"
+    : {
+        ...fact,
+        value,
+        // The old statement is still in it. A lower number would also have the
+        // whole write skipped, and with it a founder who takes something back.
+        confidence: Math.max(prior.confidence, fact.confidence),
+      };
 }
 
 /**
@@ -206,22 +298,21 @@ function inFounderWords(
  * comparison, because a high-confidence extraction is exactly the case that
  * would otherwise win.
  *
- * IN A GUARDED PROJECT ONLY THE FOUNDER'S OWN WORDS ARE WRITTEN, under any key.
- * Guarded means it started from a suggestion of market idea finding (ADR-0007).
- * Checking only the suggested key is not enough: the interviewer repeats the
+ * A GUARDED KEY TAKES ONLY THE FOUNDER'S OWN WORDS. Which keys those are, in a
+ * project that started from a suggestion of market idea finding (ADR-0007), is
+ * `guardedKeys`. It is not only the suggested ones: the interviewer repeats the
  * suggestion, and it would come back as `problem_intensity`, or as a new
- * `problem_statement` once the suggested row is deleted. So every write needs
- * words of the founder's in `turn`, and what is stored is those words, never the
- * extractor's rewrite, which can claim more than they said
- * (`./founder-words`).
+ * `problem_statement` once the suggested row is deleted. So such a write needs
+ * words of the founder's in `turn`, and what is stored is those words, never an
+ * extractor's rewrite that claims more than they said (`./founder-words`). A
+ * fact that is already established only grows: the words are joined to it.
  *
  * A suggestion is then replaced before the "unchanged" and confidence tests,
  * because neither applies: its confidence is the system's number, and the
  * founder saying the same thing is news.
  *
- * `guarded` can only add protection. A list that holds a suggestion is guarded
- * whatever the caller says, and with no `turn` nothing is written to it. An
- * unguarded project never reaches the check.
+ * `guarded` can only add protection, and with no `turn` nothing is written under
+ * a guarded key. A project without one never reaches the check.
  */
 export function reconcileFacts(
   existing: KnownFact[],
@@ -231,7 +322,13 @@ export function reconcileFacts(
     turn: [],
   }
 ): FactReconciliation {
-  const guarded = options.guarded || holdsSuggestion(existing);
+  const ownWordsOnly = new Set(
+    guardedKeys({
+      keys: incoming.map((fact) => fact.key),
+      facts: existing,
+      guarded: options.guarded,
+    })
+  );
   const byKey = new Map(existing.map((f) => [f.key, f]));
   const result: FactReconciliation = {
     inserts: [],
@@ -245,9 +342,11 @@ export function reconcileFacts(
       result.skipped.push({ key: extracted.key, why: "founder-asserted" });
       continue;
     }
-    const fact = guarded ? inFounderWords(extracted, options.turn) : extracted;
-    if (fact === null) {
-      result.skipped.push({ key: extracted.key, why: "not-stated-by-founder" });
+    const fact = ownWordsOnly.has(extracted.key)
+      ? inFounderWords(extracted, prior, options.turn)
+      : extracted;
+    if (typeof fact === "string") {
+      result.skipped.push({ key: extracted.key, why: fact });
       continue;
     }
     if (!prior) {
@@ -308,10 +407,17 @@ export async function extractFacts(
     return [];
   }
 
-  const guarded = holdsSuggestion(input.knownFacts);
+  const ownWordsOnly = new Set(
+    guardedKeys({
+      keys: input.phase.factKeys,
+      facts: input.knownFacts,
+      guarded: input.guarded,
+    })
+  );
   return sanitizeFacts(
     parsed.data.facts,
     input.phase.factKeys,
-    (fact) => !guarded || founderWordsFor(fact, input.turn) !== null
+    (fact) =>
+      !ownWordsOnly.has(fact.key) || founderWordsFor(fact, input.turn) !== null
   );
 }

@@ -221,6 +221,31 @@ describe("buildPhaseDirective — BLOCK", () => {
   });
 });
 
+describe("buildPhaseDirective — a suggestion the founder has not stated", () => {
+  const suggestedFactKeys = ["target_user"];
+
+  it("says that a yes does not count, and never that the suggestion is still stored", () => {
+    for (const text of [
+      directive(state(), { suggestedFactKeys }),
+      directive(null, { suggestedFactKeys }),
+    ]) {
+      expect(text).toContain('a "yes" does not count');
+      expect(text).toContain("whether it is still listed or was deleted");
+    }
+    expect(directive(state())).not.toContain("Market idea finding");
+  });
+
+  it("does not order a later phase to ask for a fact it cannot record", () => {
+    // Phase 2 writes no phase-1 key, so the order would stand for ever over an
+    // answer that is never kept. That a yes records nothing still holds there.
+    const text = directive(state(), { phase: PHASE_2, suggestedFactKeys });
+
+    expect(text).toContain("do not ask for them here");
+    expect(text).toContain('a "yes" records nothing');
+    expect(text).not.toContain("ask them to state each");
+  });
+});
+
 describe("buildPhaseDirective — WARN", () => {
   it("continues rather than refusing, but names the weakness", () => {
     const text = directive(

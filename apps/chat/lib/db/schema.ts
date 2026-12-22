@@ -73,6 +73,20 @@ export const project = pgTable(
     instructions: text("instructions").notNull().default(""),
     icon: varchar("icon", { length: 64 }).notNull().default("folder"),
     iconColor: varchar("iconColor", { length: 32 }).notNull().default("gray"),
+    /**
+     * TRUE when the project was created by picking a problem candidate, whose
+     * statement and target user are its first facts, as suggestions (ADR-0007).
+     * It keeps the assistant from turning them into facts for good
+     * (`lib/phases/extract.ts::guardedKeys`).
+     *
+     * On the project and not worked out from `ProblemCandidate.pickedProjectId`,
+     * because deleting the run deletes the candidate, and must not lift the
+     * guard. Written once, by `lib/db/idea-finding-queries.ts::pickCandidate`.
+     * Nothing sets it back.
+     */
+    startedFromSuggestion: boolean("startedFromSuggestion")
+      .notNull()
+      .default(false),
   },
   (t) => ({
     Project_user_id_idx: index("Project_user_id_idx").on(t.userId),
@@ -1014,5 +1028,114 @@ export const listingScan = pgTable(
 );
 
 export type ListingScan = InferSelectModel<typeof listingScan>;
+
+/**
+ * One run of market idea finding (`lib/idea-finding`): a market, and what public
+ * posts say is hard about working in it.
+ *
+ * NEVER EVIDENCE. The gate judge, the extractor and the interviewer do not read
+ * this table. What reaches a project is the pick, as two facts marked as
+ * suggestions.
+ *
+ * Written once, when the run ends. `result` is PARSED ON READ with
+ * `IdeaFindingResultSchema`, never cast.
+ */
+export const ideaFindingRun = pgTable(
+  "IdeaFindingRun",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+    userId: text("userId")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** What the founder typed: "hotels". */
+    market: text("market").notNull(),
+    result: jsonb("result").notNull(),
+    /** What the run cost, in cents. */
+    spentCents: integer("spentCents").notNull().default(0),
+  },
+  (t) => ({
+    /** The latest run of one user, and the cascade from the user. */
+    IdeaFindingRun_user_created_idx: index(
+      "IdeaFindingRun_user_created_idx"
+    ).on(t.userId, t.createdAt),
+    market_chk: check(
+      "IdeaFindingRun_market_length",
+      sql`char_length(${t.market}) BETWEEN 1 AND 200`
+    ),
+    /** A negative cost would read as money given back. */
+    spent_chk: check(
+      "IdeaFindingRun_spent_not_negative",
+      sql`${t.spentCents} >= 0`
+    ),
+  })
+);
+
+/**
+ * One ranked problem of a run, with the public quotes behind it. `quotes` is
+ * PARSED ON READ with the rest of the row (`ProblemCandidateSchema`).
+ */
+export const problemCandidate = pgTable(
+  "ProblemCandidate",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    runId: uuid("runId")
+      .notNull()
+      .references(() => ideaFindingRun.id, { onDelete: "cascade" }),
+    /** 1 is the strongest. */
+    rank: integer("rank").notNull(),
+    problemStatement: text("problemStatement").notNull(),
+    targetUser: text("targetUser").notNull(),
+    quotes: jsonb("quotes").notNull(),
+    frequency: integer("frequency").notNull(),
+    intensity: integer("intensity").notNull(),
+    workarounds: integer("workarounds").notNull(),
+    wtp: integer("wtp").notNull(),
+    /** Worked out in code from the four levels, never by a model. */
+    rubricScore: integer("rubricScore").notNull(),
+    distinctThreads: integer("distinctThreads").notNull(),
+    distinctCommunities: integer("distinctCommunities").notNull(),
+    /**
+     * The project this candidate was picked into. NULL when it was not picked, or
+     * when that project was deleted, and then it can be picked again.
+     */
+    pickedProjectId: uuid("pickedProjectId").references(() => project.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => ({
+    /** One candidate per place, in order. Also serves the cascade from the run. */
+    ProblemCandidate_run_rank_unique: uniqueIndex(
+      "ProblemCandidate_run_rank_unique"
+    ).on(t.runId, t.rank),
+    ProblemCandidate_picked_project_idx: index(
+      "ProblemCandidate_picked_project_idx"
+    ).on(t.pickedProjectId),
+    rank_chk: check(
+      "ProblemCandidate_rank_range",
+      sql`${t.rank} BETWEEN 1 AND 10`
+    ),
+    /**
+     * A problem nobody can be quoted on three times is a guess. The CASE keeps a
+     * value that is not an array a refused row instead of a failing function.
+     */
+    quotes_chk: check(
+      "ProblemCandidate_quotes_enough",
+      sql`CASE WHEN jsonb_typeof(${t.quotes}) = 'array' THEN jsonb_array_length(${t.quotes}) >= 3 ELSE false END`
+    ),
+    levels_chk: check(
+      "ProblemCandidate_levels_range",
+      sql`${t.frequency} BETWEEN 1 AND 5
+          AND ${t.intensity} BETWEEN 1 AND 5
+          AND ${t.workarounds} BETWEEN 1 AND 5
+          AND ${t.wtp} BETWEEN 1 AND 5`
+    ),
+    /** The number on the card is always the product of the four beside it. */
+    score_chk: check(
+      "ProblemCandidate_score_is_product",
+      sql`${t.rubricScore} = ${t.frequency} * ${t.intensity} * ${t.workarounds} * ${t.wtp}`
+    ),
+  })
+);
 
 export const schema = { user, session, account, verification };

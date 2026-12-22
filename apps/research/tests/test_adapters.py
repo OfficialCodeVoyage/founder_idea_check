@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import http.client
+import io
+import json
+import urllib.error
+import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from app.errors import (
+    SourceBadOption,
     SourceBlocked,
     SourceError,
     SourceRateLimited,
     SourceSchemaDrift,
     SourceUnavailable,
 )
-from app.http import _classify, _is_private_http
+from app.http import _classify, _is_private_http, get_json
 from app.sources import (
     arctic_shift,
     github,
@@ -1579,3 +1585,814 @@ class TestArcticShiftLaneResilience:
         assert clock() - start <= arctic_shift._LANE_WALL_TIME_SECONDS
         assert len(asked) < 4
         assert "not asked" in caught.value.detail
+
+
+# ── HACKER NEWS COMMENTS: `options.tags`. ────────────────────────────────────
+
+
+def _comment_hit(**overrides):
+    """The fields of a live comment hit (read 2026-12-21), with invented values."""
+    hit = {
+        "objectID": "902",
+        "story_id": 900,
+        "story_title": "Ask HN: what breaks at your job?",
+        "parent_id": 901,
+        "points": None,
+        "comment_text": "<p>The night audit takes hours.",
+        "author": "a_real_username",
+        "created_at": "2026-11-02T10:00:00Z",
+    }
+    hit.update(overrides)
+    return hit
+
+
+def _hn_query(options, *, query="hotel night audit", limit=25):
+    return SourceQuery(
+        query=query, date_from="2025-12-21", date_to="2026-12-21", limit=limit, options=options
+    )
+
+
+def _hn_fetch(monkeypatch, options, payload, **kwargs):
+    asked: list[str] = []
+
+    def fake_get_json(url, timeout=None):
+        asked.append(url)
+        return payload
+
+    monkeypatch.setattr(hackernews, "get_json", fake_get_json)
+    items = hackernews.HackerNewsSource().fetch(_hn_query(options, **kwargs))
+    return items, [parse_qs(urlsplit(url).query) for url in asked]
+
+
+class TestHackerNewsTags:
+    def test_a_request_with_no_option_sends_exactly_the_story_search_it_always_did(self):
+        url = hackernews.build_search_url("night audit", "2026-07-01", "2026-08-01", 25)
+        assert url == (
+            "https://hn.algolia.com/api/v1/search?query=night+audit&tags=story"
+            "&restrictSearchableAttributes=title"
+            "&numericFilters=created_at_i%3E1782864000%2Ccreated_at_i%3C1785628800"
+            "&hitsPerPage=50&optionalWords=audit"
+        )
+
+    def test_no_option_names_no_thread_and_the_story_tag_names_each_story_as_its_own(
+        self, monkeypatch
+    ):
+        story = {"objectID": "7", "story_id": 7, "title": "Hotel night audit", "points": 9}
+        plain, asked = _hn_fetch(monkeypatch, {}, {"hits": [story]})
+        tagged, asked_tagged = _hn_fetch(monkeypatch, {"tags": "story"}, {"hits": [story]})
+        assert asked == asked_tagged  # the same request on the wire
+        assert [item.thread_id for item in plain] == [None]
+        assert [item.thread_id for item in tagged] == ["7"]
+
+    def test_comment_searches_the_comment_text(self, monkeypatch):
+        _, asked = _hn_fetch(monkeypatch, {"tags": "comment"}, {"hits": []})
+        [params] = asked
+        assert params["tags"] == ["comment"]
+        assert params["restrictSearchableAttributes"] == ["comment_text"]
+        # No title test and no points floor, so nothing to over-fetch for.
+        assert params["hitsPerPage"] == ["25"]
+        # Every word required found 2 comments in a year, live; see the builder.
+        assert params["optionalWords"] == ["night audit"]
+
+    def test_a_comment_is_titled_by_its_story_and_quoted_from_its_own_words(self, monkeypatch):
+        items, _ = _hn_fetch(monkeypatch, {"tags": "comment"}, {"hits": [_comment_hit()]})
+        [item] = items
+        assert item.title == "what breaks at your job?"
+        assert item.snippet == "The night audit takes hours."
+        assert item.url == "https://news.ycombinator.com/item?id=902"
+        assert item.thread_id == "900"
+        assert item.title_is_context is True
+        assert item.published_at == "2026-11-02"
+
+    def test_neither_the_points_floor_nor_the_title_word_test_applies_to_a_comment(
+        self, monkeypatch
+    ):
+        # No points (every live comment hit has `points: null`) and no word of the
+        # query in the story's title: both would drop it as a story.
+        hit = _comment_hit(story_title="An unrelated headline", comment_text="It crashes.")
+        assert not hackernews.matches_a_content_word(
+            hackernews.PreparedQuery("hotel night audit"), hit["story_title"]
+        )
+        items, _ = _hn_fetch(monkeypatch, {"tags": "comment"}, {"hits": [hit]})
+        assert [item.item_id for item in items] == ["HN902"]
+
+    def test_the_words_of_a_comment_are_not_cut_at_a_typed_less_than_sign(self, monkeypatch):
+        # HN sends a typed "<" as `&lt;`. Decoding before stripping tags would read
+        # "< $80 and >" as one tag and change what the person wrote.
+        text = "Rooms &lt; $80 and &gt; $40 are <i>not</i> worth it.<p>It&#x27;s the fees."
+        items, _ = _hn_fetch(
+            monkeypatch, {"tags": "comment"}, {"hits": [_comment_hit(comment_text=text)]}
+        )
+        assert items[0].body == "Rooms < $80 and > $40 are not worth it.\nIt's the fees."
+
+    def test_a_comment_with_no_story_or_no_words_is_left_out(self, monkeypatch):
+        hits = [
+            _comment_hit(objectID="1", story_id=None),
+            _comment_hit(objectID="2", comment_text=""),
+            _comment_hit(objectID="3", story_title=None),
+        ]
+        items, _ = _hn_fetch(monkeypatch, {"tags": "comment"}, {"hits": hits})
+        assert [(item.item_id, item.title) for item in items] == [
+            ("HN3", "Comment on Hacker News")
+        ]
+
+    def test_hits_of_which_none_is_usable_are_a_changed_shape_not_an_empty_result(
+        self, monkeypatch
+    ):
+        renamed = _comment_hit()
+        renamed["text"] = renamed.pop("comment_text")
+        with pytest.raises(SourceSchemaDrift):
+            _hn_fetch(monkeypatch, {"tags": "comment"}, {"hits": [renamed]})
+        with pytest.raises(SourceSchemaDrift):
+            _hn_fetch(monkeypatch, {"tags": "comment"}, {"message": "Index not found"})
+        items, _ = _hn_fetch(monkeypatch, {"tags": "comment"}, {"hits": []})
+        assert items == []
+
+    @pytest.mark.parametrize("tags", ["comments", "Comment", "", None, ["comment"], 1])
+    def test_a_wrong_tags_value_is_refused_before_anything_is_asked(self, monkeypatch, tags):
+        def never(url, timeout=None):
+            raise AssertionError("a refused request must not reach Algolia")
+
+        monkeypatch.setattr(hackernews, "get_json", never)
+        with pytest.raises(SourceBadOption) as caught:
+            hackernews.HackerNewsSource().fetch(_hn_query({"tags": tags}))
+        assert caught.value.kind == "schema-drift"
+        assert "options.tags must be 'story' or 'comment'" in caught.value.detail
+
+
+# ── ARCTIC SHIFT: the keyword-free read and the community check. ─────────────
+
+
+def _comment_row(**overrides):
+    """Built from the archive's README field list; NOT verified against the live API."""
+    row = {
+        "id": "c0mm3nt",
+        "body": "Night audit takes me three hours every shift.",
+        "score": 4,
+        "created_utc": 1787245003,
+        "subreddit": "hotels",
+        "link_id": "t3_abc123",
+    }
+    row.update(overrides)
+    return row
+
+
+def _recent_options(**overrides):
+    options = {"subreddits": ["hotels"], "kind": "comments", "recent": True}
+    options.update(overrides)
+    return options
+
+
+def _recent_query(options=None, **overrides):
+    fields = {
+        "query": "hotels",
+        "date_from": "2025-12-21",
+        "date_to": "2026-12-21",
+        "limit": 100,
+        "options": _recent_options() if options is None else options,
+    }
+    fields.update(overrides)
+    return SourceQuery(**fields)
+
+
+class _Archive:
+    """A fake `get_json`: replays `answers` in order (the last one repeats)."""
+
+    def __init__(self, *answers) -> None:
+        self.answers = list(answers)
+        self.urls: list[str] = []
+
+    def __call__(self, url, timeout=None):
+        self.urls.append(url)
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    @property
+    def params(self):
+        return [parse_qs(urlsplit(url).query) for url in self.urls]
+
+
+def _read(monkeypatch, archive, query=None, *, clock=None, cooldown=None, limiter=None):
+    clock = clock or _Clock()
+    monkeypatch.setattr(arctic_shift, "get_json", archive)
+    return arctic_shift.ArcticShiftSource().fetch(
+        query or _recent_query(),
+        clock=clock,
+        sleep=clock.sleep,
+        limiter=limiter or _FreeLimiter(),
+        cooldown=cooldown or arctic_shift._Cooldown(),
+    )
+
+
+class TestArcticShiftRecentRequest:
+    @pytest.mark.parametrize(
+        ("kind", "path", "body_field"),
+        [("comments", "/api/comments/search", "body"), ("posts", "/api/posts/search", "selftext")],
+    )
+    def test_asks_once_for_the_newest_items_with_no_keyword_and_no_author(
+        self, monkeypatch, kind, path, body_field
+    ):
+        archive = _Archive({"data": []})
+        assert _read(monkeypatch, archive, _recent_query(_recent_options(kind=kind))) == []
+        [url] = archive.urls
+        [params] = archive.params
+        assert urlsplit(url).path == path
+        assert params["subreddit"] == ["hotels"]
+        assert params["sort"] == ["desc"]
+        assert params["limit"] == ["100"]
+        assert not {"title", "query", "body", "selftext"} & set(params)
+        fields = params["fields"][0].split(",")
+        assert body_field in fields
+        assert not [field for field in fields if field.startswith("author")]
+
+    @pytest.mark.parametrize(
+        ("date_from", "after"),
+        [
+            ("2001-01-01", "2025-12-21"),  # never more than a year back
+            ("2026-11-01", "2026-11-01"),  # a narrower window is kept
+        ],
+    )
+    def test_the_window_is_the_requests_cut_to_a_year_and_takes_in_the_last_day(
+        self, monkeypatch, date_from, after
+    ):
+        archive = _Archive({"data": []})
+        _read(monkeypatch, archive, _recent_query(date_from=date_from))
+        assert archive.params[0]["after"] == [after]
+        assert archive.params[0]["before"] == ["2026-12-22"]
+
+    @pytest.mark.parametrize(
+        ("options", "message"),
+        [
+            (_recent_options(kind="comment"), "options.kind must be 'posts' or 'comments'"),
+            (_recent_options(kind=None), "options.kind must be"),
+            ({"subreddits": ["hotels"], "recent": True}, "options.kind must be"),
+            ({"subreddits": ["hotels"], "kind": "posts"}, "needs options.recent: true"),
+            (_recent_options(recent=False), "needs options.recent: true"),
+            (_recent_options(recent="true"), "options.recent must be true or false"),
+            (_recent_options(recent=1), "options.recent must be true or false"),
+            (_recent_options(recent=None), "options.recent must be true or false"),
+            (_recent_options(subreddits=["hotels", "travel"]), "exactly one subreddit"),
+            (_recent_options(subreddits=[]), "exactly one subreddit"),
+            (_recent_options(subreddits="hotels"), "exactly one subreddit"),
+            (_recent_options(subreddits=["r/hotels"]), "exactly one subreddit"),
+            (_recent_options(subreddits=["u_somebody"]), "exactly one subreddit"),
+            (_recent_options(subreddits=["hotels&author=x"]), "exactly one subreddit"),
+            ({"kind": "posts", "recent": True}, "exactly one subreddit"),
+        ],
+    )
+    def test_a_wrong_option_is_refused_and_nothing_is_asked(self, monkeypatch, options, message):
+        archive = _Archive(AssertionError("a refused request must not reach the archive"))
+        with pytest.raises(SourceBadOption) as caught:
+            _read(monkeypatch, archive, _recent_query(options))
+        assert message in caught.value.detail
+        assert archive.urls == []
+
+    @pytest.mark.parametrize(
+        "dates",
+        [{"date_from": "2026-12-22"}, {"date_from": "last year"}, {"date_to": "today"}],
+    )
+    def test_dates_that_cannot_bound_a_window_are_refused_not_answered_empty(
+        self, monkeypatch, dates
+    ):
+        archive = _Archive({"data": []})
+        with pytest.raises(SourceBadOption):
+            _read(monkeypatch, archive, _recent_query(**dates))
+        assert archive.urls == []
+
+    def test_recent_false_alone_is_the_keyword_search(self, monkeypatch):
+        options = {"subreddits": ["hotels"], "recent": False}
+        archive = _Archive({"data": []})
+        _read(monkeypatch, archive, _recent_query(options, query="night audit"))
+        assert archive.params[0]["title"] == ["night audit"]
+
+    def test_the_keyword_search_names_no_thread_and_keeps_its_url(self, monkeypatch):
+        archive = _Archive({"data": [_arctic_row(selftext="Fish &amp; chips")]})
+        query = _recent_query({"subreddits": ["startups"]}, query="night audit", limit=5)
+        [item] = _read(monkeypatch, archive, query)
+        assert item.thread_id is None
+        assert item.body == "Fish &amp; chips"  # untouched, as before
+        assert archive.urls == [
+            "https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=startups&limit=5"
+            "&sort=desc&fields=id%2Ctitle%2Cselftext%2Cscore%2Cnum_comments%2Ccreated_utc"
+            "%2Csubreddit&title=night+audit&after=2025-12-21&before=2026-12-21"
+        ]
+
+
+class TestArcticShiftRecentParsing:
+    def test_a_comment_is_titled_by_its_community_and_linked_to_itself(self, monkeypatch):
+        [item] = _read(monkeypatch, _Archive({"data": [_comment_row(author="a_real_username")]}))
+        assert item.title == "Comment in r/hotels"
+        assert item.snippet == "Night audit takes me three hours every shift."
+        assert item.url == "https://www.reddit.com/r/hotels/comments/abc123/comment/c0mm3nt/"
+        assert item.thread_id == "t3_abc123"
+        assert item.title_is_context is True
+        assert item.author is None
+        assert item.published_at == "2026-08-20"
+
+    def test_a_post_and_the_comments_under_it_share_one_thread_id(self, monkeypatch):
+        post = _arctic_row(subreddit="hotels")
+        [read_post] = _read(
+            monkeypatch,
+            _Archive({"data": [post]}),
+            _recent_query(_recent_options(kind="posts")),
+        )
+        [read_comment] = _read(monkeypatch, _Archive({"data": [_comment_row()]}))
+        assert read_post.thread_id == read_comment.thread_id == "t3_abc123"
+
+    def test_entities_are_decoded_and_taken_down_words_are_not_quoted(self, monkeypatch):
+        comments = [
+            _comment_row(id="a", body="[removed]"),
+            _comment_row(id="b", body="[deleted]"),
+            _comment_row(id="c", body="Rooms &lt; $80 &amp; fees"),
+        ]
+        [kept] = _read(monkeypatch, _Archive({"data": comments}))
+        assert kept.body == "Rooms < $80 & fees"
+        [post] = _read(
+            monkeypatch,
+            _Archive({"data": [_arctic_row(selftext="[removed]")]}),
+            _recent_query(_recent_options(kind="posts")),
+        )
+        assert post.snippet == post.title
+
+    def test_a_community_whose_comments_were_all_taken_down_is_empty_not_drifted(
+        self, monkeypatch
+    ):
+        assert _read(monkeypatch, _Archive({"data": [_comment_row(body="[removed]")]})) == []
+
+    @pytest.mark.parametrize(
+        "row",
+        [_comment_row(link_id=None), _comment_row(link_id=12345), _comment_row(id="")],
+        ids=["no-link_id", "numeric-link_id", "no-id"],
+    )
+    def test_rows_of_which_none_is_citable_are_a_changed_shape(self, monkeypatch, row):
+        with pytest.raises(SourceSchemaDrift) as caught:
+            _read(monkeypatch, _Archive({"data": [row]}))
+        assert "not a finding" in caught.value.detail
+
+    def test_a_missing_data_list_is_not_an_empty_community(self, monkeypatch):
+        with pytest.raises(SourceSchemaDrift):
+            _read(monkeypatch, _Archive({"results": []}))
+
+
+class TestArcticShiftRecentFailures:
+    """The same limiter, pause and failure kinds as the keyword search."""
+
+    def test_a_server_error_is_a_named_failure_and_is_not_repeated(self, monkeypatch):
+        # What the live archive answered to every request on 2026-12-21.
+        archive = _Archive(
+            _http_error(SourceUnavailable, 500, "HTTP 500", body="Technical difficulties")
+        )
+        with pytest.raises(SourceUnavailable) as caught:
+            _read(monkeypatch, archive)
+        assert len(archive.urls) == 1
+        detail = caught.value.detail
+        assert detail.startswith("Arctic Shift did not return the newest comments of r/hotels")
+        assert "HTTP 500" in detail
+        assert "not a finding" in detail
+        assert "https://" not in detail
+
+    def test_a_429_pauses_the_lane_for_searches_and_reads_alike(self, monkeypatch):
+        archive = _Archive(_http_error(SourceRateLimited, 429, "HTTP 429", retry_after=20.0))
+        clock, cooldown = _Clock(), arctic_shift._Cooldown()
+        with pytest.raises(SourceRateLimited):
+            _read(monkeypatch, archive, clock=clock, cooldown=cooldown)
+        assert cooldown.until - clock() == 20.0
+        for query in (
+            _recent_query(),
+            _recent_query({"subreddits": ["hotels"]}, query="night audit"),
+        ):
+            with pytest.raises(SourceRateLimited) as paused:
+                _read(monkeypatch, archive, query, clock=clock, cooldown=cooldown)
+            assert "stays paused" in paused.value.detail
+        assert len(archive.urls) == 1
+
+    def test_a_timeout_pauses_the_lane(self, monkeypatch):
+        archive = _Archive(_archive_timeout())
+        clock, cooldown = _Clock(), arctic_shift._Cooldown()
+        with pytest.raises(SourceUnavailable) as caught:
+            _read(monkeypatch, archive, clock=clock, cooldown=cooldown)
+        assert "timeout on its side" in caught.value.detail
+        assert cooldown.until - clock() == arctic_shift._TIMEOUT_COOLDOWN_SECONDS
+        with pytest.raises(SourceUnavailable):
+            _read(monkeypatch, archive, clock=clock, cooldown=cooldown)
+        assert len(archive.urls) == 1
+
+    def test_a_read_the_limiter_cannot_serve_in_time_says_it_was_not_asked(self, monkeypatch):
+        class Busy:
+            def acquire(self, max_wait=None):
+                return False
+
+        archive = _Archive({"data": []})
+        with pytest.raises(SourceRateLimited) as caught:
+            _read(monkeypatch, archive, limiter=Busy())
+        assert "before the archive could be asked" in caught.value.detail
+        assert archive.urls == []
+
+
+def _listing(name, subscribers=34_771, over18=False):
+    return {"data": [{"display_name": name, "subscribers": subscribers, "over18": over18}]}
+
+
+def _check(monkeypatch, archive, names, *, clock=None, cooldown=None, limiter=None):
+    monkeypatch.setattr(arctic_shift, "get_json", archive)
+    return arctic_shift.ArcticShiftSource().check_communities(
+        names,
+        clock=clock or _Clock(),
+        limiter=limiter or _FreeLimiter(),
+        cooldown=cooldown or arctic_shift._Cooldown(),
+    )
+
+
+class TestArcticShiftCommunities:
+    def test_asks_the_subreddit_search_once_a_name_through_the_limiter(self, monkeypatch):
+        acquired = []
+
+        class Counting:
+            def acquire(self, max_wait=None):
+                acquired.append(max_wait)
+                return True
+
+        archive = _Archive(_listing("hotels"))
+        _check(monkeypatch, archive, ["hotels", "r/Hotels", "HOTELS"], limiter=Counting())
+        assert len(archive.urls) == len(acquired) == 1
+        assert urlsplit(archive.urls[0]).path == "/api/subreddits/search"
+        assert archive.params[0] == {
+            "subreddit": ["hotels"],
+            "fields": ["display_name,subscribers,over18"],
+            "limit": ["5"],
+        }
+
+    def test_keeps_a_real_community_and_answers_under_the_name_as_proposed(self, monkeypatch):
+        [answer] = _check(monkeypatch, _Archive(_listing("Hotels")), ["r/hotels"])
+        assert answer == {
+            "name": "r/hotels",
+            "status": "kept",
+            "reason": None,
+            "subreddit": "Hotels",
+            "subscribers": 34_771,
+        }
+
+    @pytest.mark.parametrize(
+        ("payload", "status", "reason"),
+        [
+            ({"data": []}, "dropped", "knows no community of this name"),
+            (_listing("hotelsbutother"), "dropped", "knows no community of this name"),
+            (_listing("hotels", over18=True), "dropped", "over 18"),
+            (_listing("hotels", subscribers=999), "dropped", "fewer than 1,000"),
+            (_listing("hotels", subscribers=1_000), "kept", None),
+            (_listing("hotels", over18=None), "unanswered", "did not say"),
+            (_listing("hotels", subscribers=None), "unanswered", "did not say"),
+            ({"data": [{"name": "hotels"}]}, "unanswered", "shape"),
+            ({"results": []}, "unanswered", "shape"),
+            ({"data": None, "error": "Invalid"}, "unanswered", "error instead of an answer"),
+        ],
+    )
+    def test_the_three_rules(self, monkeypatch, payload, status, reason):
+        [answer] = _check(monkeypatch, _Archive(payload), ["hotels"])
+        assert answer["status"] == status
+        if reason is None:
+            assert answer["reason"] is None
+        else:
+            assert reason in answer["reason"]
+
+    @pytest.mark.parametrize("name", ["u_somebody", "two words", "hotels&x=1", "a", ""])
+    def test_a_name_no_community_could_have_is_dropped_without_asking(self, monkeypatch, name):
+        archive = _Archive(_listing("hotels"))
+        [answer] = _check(monkeypatch, archive, [name])
+        assert (answer["status"], answer["reason"]) == ("dropped", "it is not a subreddit name")
+        assert archive.urls == []
+
+    def test_one_failed_name_does_not_stop_the_others(self, monkeypatch):
+        archive = _Archive(_http_error(SourceUnavailable, 500, "HTTP 500"), _listing("hotels"))
+        first, second = _check(monkeypatch, archive, ["travel", "hotels"])
+        assert first["status"] == "unanswered"
+        assert "HTTP 500" in first["reason"]
+        assert second["status"] == "kept"
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            _http_error(SourceRateLimited, 429, "HTTP 429", retry_after=30.0),
+            _archive_timeout(),
+            _http_error(SourceBlocked, 403, "HTTP 403"),
+        ],
+        ids=["429", "timeout", "403"],
+    )
+    def test_a_429_a_timeout_or_a_403_ends_the_asking(self, monkeypatch, error):
+        archive = _Archive(error)
+        answers = _check(monkeypatch, archive, ["hotels", "travel", "u_x"])
+        assert len(archive.urls) == 1
+        assert [answer["status"] for answer in answers] == ["unanswered", "unanswered", "dropped"]
+        assert answers[1]["reason"].startswith("not asked")
+
+    def test_a_lane_already_paused_is_not_asked_at_all(self, monkeypatch):
+        clock, cooldown = _Clock(), arctic_shift._Cooldown()
+        cooldown.start(clock(), 25.0, "rate-limited")
+        archive = _Archive(_listing("hotels"))
+        [answer] = _check(monkeypatch, archive, ["hotels"], clock=clock, cooldown=cooldown)
+        assert answer["status"] == "unanswered"
+        assert "for another 25 s" in answer["reason"]
+        assert archive.urls == []
+
+    def test_the_names_the_time_limit_did_not_reach_say_so(self, monkeypatch):
+        clock = _Clock()
+
+        def slow(url, timeout=None):
+            clock.now += 19.0
+            return _listing(parse_qs(urlsplit(url).query)["subreddit"][0])
+
+        start = clock()
+        answers = _check(monkeypatch, slow, ["aaa", "bbb", "ccc", "ddd"], clock=clock)
+        assert clock() - start <= arctic_shift._COMMUNITY_WALL_TIME_SECONDS
+        assert [answer["status"] for answer in answers] == [
+            "kept",
+            "kept",
+            "unanswered",
+            "unanswered",
+        ]
+        assert "time for this check ran out" in answers[-1]["reason"]
+
+
+# ── THE CONNECTION ITSELF: below `get_json`, so the real `_request` runs. ────
+
+
+class _Body(io.BytesIO):
+    """What `urlopen` returns; `cut` makes reading it fail as a dropped body does."""
+
+    status = 200
+
+    def __init__(self, payload=None, *, cut: Exception | None = None) -> None:
+        super().__init__(json.dumps(payload).encode())
+        self._cut = cut
+
+    def read(self, *args):
+        if self._cut is not None:
+            raise self._cut
+        return super().read(*args)
+
+
+def _urlopen(monkeypatch, *answers) -> list[str]:
+    """Replace `urlopen`: each answer is raised or returned in turn (the last one
+    repeats). Returns the urls asked for."""
+    queue, asked = list(answers), []
+
+    def fake(request, timeout=None):
+        asked.append(request.full_url)
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    return asked
+
+
+#: Built per test: a fake response is closed by the request that reads it.
+_DROPPED = [
+    lambda: http.client.RemoteDisconnected("Remote end closed connection without response"),
+    lambda: ConnectionResetError(54, "Connection reset by peer"),
+    lambda: http.client.BadStatusLine("garbage"),
+    lambda: _Body(cut=http.client.IncompleteRead(b'{"data": [', 100)),
+    lambda: _Body(cut=ConnectionResetError(54, "Connection reset by peer")),
+]
+_DROPPED_IDS = ["remote-disconnected", "reset", "bad-status", "incomplete-body", "reset-mid-body"]
+
+
+class TestADroppedConnection:
+    """urllib wraps none of these, so they used to fly past every `SourceError`."""
+
+    @pytest.mark.parametrize("answer", _DROPPED, ids=_DROPPED_IDS)
+    def test_is_a_source_that_is_unavailable(self, monkeypatch, answer):
+        _urlopen(monkeypatch, answer())
+        with pytest.raises(SourceUnavailable) as caught:
+            get_json("https://example.test/x")
+        assert caught.value.kind == "unavailable"
+
+    @pytest.mark.parametrize("answer", _DROPPED, ids=_DROPPED_IDS)
+    def test_leaves_only_that_community_unanswered(self, monkeypatch, answer):
+        asked = _urlopen(
+            monkeypatch, _Body(_listing("hotels")), answer(), _Body(_listing("motels"))
+        )
+        answers = arctic_shift.ArcticShiftSource().check_communities(
+            ["hotels", "travel", "motels"],
+            clock=_Clock(),
+            limiter=_FreeLimiter(),
+            cooldown=arctic_shift._Cooldown(),
+        )
+        assert [entry["status"] for entry in answers] == ["kept", "unanswered", "kept"]
+        assert "could not be reached" in answers[1]["reason"]
+        assert len(asked) == 3
+
+    def test_fails_a_recent_read_as_unavailable(self, monkeypatch):
+        _urlopen(monkeypatch, _DROPPED[0]())
+        with pytest.raises(SourceUnavailable) as caught:
+            arctic_shift.ArcticShiftSource().fetch(
+                _recent_query(), limiter=_FreeLimiter(), cooldown=arctic_shift._Cooldown()
+            )
+        assert "newest comments of r/hotels" in caught.value.detail
+        assert "https://" not in caught.value.detail
+
+
+# ── A QUOTED COMPLAINT IS NOT THE QUOTER'S. ──────────────────────────────────
+
+
+class TestQuotedLines:
+    OWN = "That is not my experience. Rooms > $40 sell fine here."
+
+    def test_a_hacker_news_comment_keeps_only_its_own_words(self, monkeypatch):
+        quoting = (
+            "<i>&gt; The night audit takes me three hours.</i><p>"
+            "  &gt;&gt; and nobody cares<p>"
+            "That is not my experience. Rooms &gt; $40 sell fine here."
+        )
+        items, _ = _hn_fetch(
+            monkeypatch, {"tags": "comment"}, {"hits": [_comment_hit(comment_text=quoting)]}
+        )
+        assert [(item.body, item.snippet) for item in items] == [(self.OWN, self.OWN)]
+
+    def test_a_hacker_news_comment_of_only_quotes_is_left_out_not_called_drift(
+        self, monkeypatch
+    ):
+        hit = _comment_hit(comment_text="&gt; The night audit takes me three hours.")
+        items, _ = _hn_fetch(monkeypatch, {"tags": "comment"}, {"hits": [hit]})
+        assert items == []
+
+    def test_a_story_read_by_its_tag_keeps_only_its_own_words(self, monkeypatch):
+        markup = (
+            "Rooms &lt; $80 sell out here.<p>"
+            "<i>&gt; The night audit takes me three hours.</i>"
+        )
+        hit = {"objectID": "900", "title": "Hotel night audit", "points": 9, "story_text": markup}
+        tagged, _ = _hn_fetch(monkeypatch, {"tags": "story"}, {"hits": [hit]})
+        untagged, _ = _hn_fetch(monkeypatch, {}, {"hits": [hit]})
+
+        own = "Rooms < $80 sell out here."
+        assert [(item.body, item.snippet) for item in tagged] == [(own, own)]
+        assert "three hours" in untagged[0].body
+
+    def test_a_reddit_quote_goes_on_to_the_next_blank_line(self, monkeypatch):
+        body = (
+            "Agreed on one thing.\n&gt; The night audit takes\n"
+            "four hours and I hate every minute\n\nNot for me."
+        )
+        items = _read(monkeypatch, _Archive({"data": [_comment_row(body=body)]}))
+        assert [item.body for item in items] == ["Agreed on one thing.\n\nNot for me."]
+
+    def test_a_reddit_spoiler_line_is_the_authors_own(self, monkeypatch):
+        body = "&gt;!The night audit is why I quit.!&lt;\nNo regrets."
+        items = _read(monkeypatch, _Archive({"data": [_comment_row(body=body)]}))
+        assert [item.body for item in items] == [
+            ">!The night audit is why I quit.!<\nNo regrets."
+        ]
+
+    def test_a_hacker_news_quote_is_its_own_line_and_no_more(self, monkeypatch):
+        hit = _comment_hit(
+            comment_text="&gt; The night audit takes me three hours.<p>Ours takes five."
+        )
+        items, _ = _hn_fetch(monkeypatch, {"tags": "comment"}, {"hits": [hit]})
+        assert [item.body for item in items] == ["Ours takes five."]
+
+    def test_a_reddit_comment_keeps_only_its_own_words(self, monkeypatch):
+        rows = [
+            _comment_row(
+                id="a",
+                body="&gt; The night audit takes me three hours.\n\n"
+                "That is not my experience. Rooms &gt; $40 sell fine here.",
+            ),
+            _comment_row(id="b", body="&gt; The night audit takes me three hours."),
+        ]
+        items = _read(monkeypatch, _Archive({"data": rows}))
+        assert [(item.body, item.snippet) for item in items] == [(self.OWN, self.OWN)]
+
+    def test_a_recent_posts_text_keeps_only_its_own_words(self, monkeypatch):
+        rows = [
+            _arctic_row(
+                id="a",
+                title="Is it just us?",
+                selftext="> The night audit takes me three hours.\n\nOurs takes five.",
+            ),
+            _arctic_row(id="b", title="A quote and nothing else", selftext="> three hours"),
+        ]
+        items = _read(
+            monkeypatch, _Archive({"data": rows}), _recent_query(_recent_options(kind="posts"))
+        )
+        assert [(item.body, item.snippet) for item in items] == [
+            ("Ours takes five.", "Ours takes five."),
+            ("", "A quote and nothing else"),
+        ]
+
+
+# ── AN ARCHIVE THAT HANGS, OR SAYS IT RAN OUT OF TIME, IS LEFT ALONE. ────────
+
+
+def _answered(status: int, body: bytes) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://example.test", status, "x", {}, io.BytesIO(body))
+
+
+#: Every form of "out of time" the keyword search does not already cover, plus
+#: the two a client sees. Built per test, as above.
+_OUT_OF_TIME = [
+    TimeoutError,
+    lambda: urllib.error.URLError(TimeoutError("timed out")),
+    lambda: _answered(422, b'{"data": null, "error": "Query timed out"}'),
+    lambda: _answered(500, b'{"data": null, "error": "Query timed out"}'),
+    lambda: _Body({"data": None, "error": "Query timed out"}),
+]
+_OUT_OF_TIME_IDS = ["read-timeout", "connect-timeout", "422-said", "500-said", "200-said"]
+
+
+class TestAHangingArchive:
+    @pytest.mark.parametrize("answer", _OUT_OF_TIME[:2], ids=_OUT_OF_TIME_IDS[:2])
+    def test_a_client_side_timeout_has_a_class_of_its_own(self, monkeypatch, answer):
+        from app.errors import SourceTimeout
+
+        _urlopen(monkeypatch, answer())
+        with pytest.raises(SourceTimeout) as caught:
+            get_json("https://example.test/x")
+        assert caught.value.kind == "unavailable"
+
+    @pytest.mark.parametrize("answer", _OUT_OF_TIME, ids=_OUT_OF_TIME_IDS)
+    def test_ends_the_community_check_and_starts_the_pause(self, monkeypatch, answer):
+        asked = _urlopen(monkeypatch, answer())
+        clock, cooldown = _Clock(), arctic_shift._Cooldown()
+        answers = arctic_shift.ArcticShiftSource().check_communities(
+            ["hotels", "travel"], clock=clock, limiter=_FreeLimiter(), cooldown=cooldown
+        )
+        assert len(asked) == 1
+        assert [entry["status"] for entry in answers] == ["unanswered", "unanswered"]
+        assert "could not answer in time" in answers[0]["reason"]
+        assert answers[1]["reason"].startswith("not asked")
+        assert cooldown.until - clock() == arctic_shift._TIMEOUT_COOLDOWN_SECONDS
+
+    @pytest.mark.parametrize("answer", _OUT_OF_TIME, ids=_OUT_OF_TIME_IDS)
+    def test_pauses_the_lane_after_a_recent_read(self, monkeypatch, answer):
+        asked = _urlopen(monkeypatch, answer())
+        clock, cooldown = _Clock(), arctic_shift._Cooldown()
+
+        def read():
+            arctic_shift.ArcticShiftSource().fetch(
+                _recent_query(), clock=clock, limiter=_FreeLimiter(), cooldown=cooldown
+            )
+
+        with pytest.raises(SourceUnavailable) as first:
+            read()
+        assert "could not answer in time" in first.value.detail
+        with pytest.raises(SourceUnavailable) as second:
+            read()
+        assert "stays paused" in second.value.detail
+        assert len(asked) == 1
+
+
+# ── A REMOVAL NOTICE IS NOT ANYBODY'S WORDS. ─────────────────────────────────
+
+_NOTICES = [
+    "[removed]",
+    "[deleted]",
+    "[deleted by user]",
+    "[Deleted By User]",
+    "[ Removed by Reddit ]",
+    "[removed  by reddit]",
+    "[ Removed by Reddit in response to a copyright notice. ]",
+    "[ removed ]",
+]
+
+
+class TestRemovalNotices:
+    def _posts(self, monkeypatch, *rows):
+        return _read(
+            monkeypatch,
+            _Archive({"data": list(rows)}),
+            _recent_query(_recent_options(kind="posts")),
+        )
+
+    @pytest.mark.parametrize("notice", _NOTICES)
+    def test_is_not_a_comment(self, monkeypatch, notice):
+        assert _read(monkeypatch, _Archive({"data": [_comment_row(body=notice)]})) == []
+
+    @pytest.mark.parametrize("notice", _NOTICES)
+    @pytest.mark.parametrize("text", ["", "[removed]", "[ Removed by Reddit ]", "> a quote"])
+    def test_a_post_with_nothing_else_is_dropped_not_called_drift(
+        self, monkeypatch, notice, text
+    ):
+        assert self._posts(monkeypatch, _arctic_row(title=notice, selftext=text)) == []
+
+    @pytest.mark.parametrize("notice", _NOTICES)
+    def test_is_not_a_posts_text(self, monkeypatch, notice):
+        [item] = self._posts(monkeypatch, _arctic_row(title="Night audit", selftext=notice))
+        assert (item.body, item.snippet) == ("", "Night audit")
+
+    def test_is_not_a_posts_title_when_the_text_survived(self, monkeypatch):
+        row = _arctic_row(title="[ Removed by Reddit ]", selftext="It takes hours.")
+        row["subreddit"] = "hotels"
+        [item] = self._posts(monkeypatch, row)
+        assert (item.title, item.snippet) == ("Post in r/hotels", "It takes hours.")
+        assert item.title_is_context is True
+        # The made-up title matched the query "hotels"; the text does not.
+        assert item.relevance_hint == 0.0
+
+    def test_words_that_only_contain_a_notice_are_kept(self, monkeypatch):
+        words = "[removed] by my manager, he said. Then the audit took hours [deleted]"
+        [item] = _read(monkeypatch, _Archive({"data": [_comment_row(body=words)]}))
+        assert item.body == words

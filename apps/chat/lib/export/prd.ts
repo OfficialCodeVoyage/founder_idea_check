@@ -10,6 +10,8 @@ import {
   phaseStateFor,
   phaseStatusLabel,
   renderGrounded,
+  SUGGESTED_MARKER,
+  SUGGESTED_MEANING,
 } from "./grounding";
 import { blockquote, joinSections, singleLine, tableCell } from "./markdown";
 
@@ -65,7 +67,7 @@ function renderBanner(context: DocumentContext): string {
   ].join("\n");
 }
 
-function renderLegend(): string {
+function renderLegend(context: DocumentContext): string {
   return [
     "## How to read this document",
     "",
@@ -75,6 +77,11 @@ function renderLegend(): string {
     `| ${LOW_CONFIDENCE_MARKER} | An extracted fact recorded below ${LOW_CONFIDENCE_CEILING}/100. Treat as an open question. |`,
     `| ${FOUNDER_ASSERTED_MARKER} | The founder entered or corrected this value by hand; the extractor never judged this wording. Its confidence figure is ${FOUNDER_CONFIDENCE_MEANING}. |`,
     "| _not established_ | No fact was ever recorded. This document makes no claim. |",
+    ...(context.suggestedKeys.length > 0
+      ? [
+          `| ${SUGGESTED_MARKER} | ${SUGGESTED_MEANING}. This document makes no claim. |`,
+        ]
+      : []),
     "",
     "Quoted blocks are the recorded value, unedited. Everything outside a quote is",
     "this template's own wording and says nothing about the project.",
@@ -87,6 +94,7 @@ function renderEvidenceStatus(context: DocumentContext): string {
     notEstablishedKeys,
     lowConfidenceKeys,
     founderAssertedKeys,
+    suggestedKeys,
   } = context;
   const established = readiness.factCount;
 
@@ -100,6 +108,11 @@ function renderEvidenceStatus(context: DocumentContext): string {
     `| Questions still unanswered | ${notEstablishedKeys.length} (listed in \`${OPEN_QUESTIONS_PATH}\`) |`,
     `| Established but low confidence (extracted) | ${lowConfidenceKeys.length} |`,
     `| Asserted by the founder, not extracted | ${founderAssertedKeys.length} |`,
+    ...(suggestedKeys.length > 0
+      ? [
+          `| Suggested by market idea finding, not evidence | ${suggestedKeys.length} (not counted above as established) |`,
+        ]
+      : []),
     "",
     tableCell(readiness.reason),
   ].join("\n");
@@ -241,6 +254,9 @@ function renderUnrecognized(context: DocumentContext): string {
   }
   const rows = context.unrecognizedKeys.map((key) => {
     const grounded = groundFact(context.index, key);
+    if (grounded.status === "suggested") {
+      return `| \`${tableCell(key)}\` | ${SUGGESTED_MARKER} | — | ${tableCell(grounded.value)} |`;
+    }
     const value =
       grounded.status === "established" ? tableCell(grounded.value) : "—";
     const confidence =
@@ -291,7 +307,7 @@ export function renderPrd(context: DocumentContext): string {
   return joinSections([
     renderTitle(context),
     renderBanner(context),
-    renderLegend(),
+    renderLegend(context),
     renderEvidenceStatus(context),
     renderUnverified(context),
     renderFounderAsserted(context),

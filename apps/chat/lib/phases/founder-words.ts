@@ -34,7 +34,7 @@ const UNTELLING_WORDS: ReadonlySet<string> = new Set(
     "sounds sound looks look seems seem no nope nah not oh ah hm hmm um uh eh thanks thank please",
     // Filler.
     "well just really very quite actually basically probably maybe perhaps like kind sort thing things stuff way",
-    "bit going go goes got get gets getting make makes made think guess know mean means say says said saying told",
+    "bit going go goes got get gets getting make makes made take takes took taken taking long longer think guess know mean means say says said saying told",
     "tell see seen hear heard feel happens happen happening described describes describe mentioned works work process else",
     // Quantity and frequency.
     "all most many much more some few lot lots none one ones every each any both several often always usually",

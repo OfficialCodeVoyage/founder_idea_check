@@ -34,8 +34,9 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
 - What a guarded project stores is the founder's quoted words, not the extractor's rewrite, so a fact never claims more
   than was said. The upsert then changes `idea-finding` to `extracted`. Correct on the facts screen makes the fact the
   founder's.
-- Guarded is true today while any stored fact is a suggestion. The pull request that adds the pick makes it permanent for
-  the project, from `ProblemCandidate.pickedProjectId`. Nothing can write the origin before that.
+- Guarded is true today while any stored fact is a suggestion. The pull request that adds the pick makes it last, from
+  `ProblemCandidate.pickedProjectId`: every key until the problem and the target user are both established, and those two
+  keys for good. Nothing can write the origin before that.
 - What is built from facts leaves suggestions out: the persona, the simulation, and the count that decides whether a
   project can be exported. Where a suggestion is shown (facts screen, canvas, exported documents) it is marked, and it has
   no confidence band, because its number (40) is the system's.
@@ -46,7 +47,8 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
   a script written without spaces), or the answer is only "IT" or "US", which read as "it" and "us". The phase then stays
   closed. The facts screen is the way through.
 - In a guarded project, a fact the extractor works out instead of quoting is refused (a validation score it multiplied, a
-  type of evidence it named). The founder says it or enters it.
+  type of evidence it named). The founder says it or enters it. This is why the other keys are released once the problem
+  and the target user are established.
 - Facts in a guarded project read as quotes, not as tidy sentences, also in the export.
 - Some agreement still passes: one that repeats a word of the suggestion ("yes, for most hotels"), or one in another
   language than English. What is stored is that sentence and nothing more, and the judge reads it as it stands. A quote cut

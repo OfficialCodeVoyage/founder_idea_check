@@ -134,11 +134,13 @@ Then:
    - `buildExtractionPrompt` says "do not repeat unchanged". When such a fact is present, and only then, it adds: emit
      the founder's restatement even if the value is the same, quote every fact from the founder, and nothing for a bare
      agreement.
-   - **Guarded for good (PR 3, with `pickCandidate`, the first code that can write the origin).** PR 1 passes `guarded` when
-     a stored fact is a suggestion. That ends when the last one is replaced or deleted, and the interviewer has read them
-     all. So a project that a `ProblemCandidate.pickedProjectId` points to stays guarded for its whole life: that PR feeds it
-     to `reconcileFacts` and to the extraction prompt, with a test that both suggestions replaced, or both deleted, still
-     leave the project guarded. Deleting a run must not lift the guard, if a later version adds that.
+   - **How long it lasts (PR 3, with `pickCandidate`, the first code that can write the origin).** PR 1 passes `guarded`
+     when a stored fact is a suggestion. That ends when the last one is replaced or deleted, and the interviewer has read
+     them all. So for a project that a `ProblemCandidate.pickedProjectId` points to, PR 3 guards **every key until both
+     `problem_statement` and `target_user` are established, and those two keys for good**. Not every key for good: later
+     phases store facts the extractor works out or the founder accepts ("yes, use that" to a drafted positioning), and
+     those would be refused for ever. That PR feeds it to `reconcileFacts` and to the extraction prompt, with tests: both
+     deleted, every key is still guarded; both established, only the two are. Deleting a run must not lift it.
    - `lib/db/fact-upsert.ts::PROJECT_FACT_UPSERT_SET` never writes `origin`, so the row would stay `idea-finding` and
      BLOCK for ever. It must turn that value into `extracted` and leave the others alone.
    - Correct on the facts screen also works: `correctProjectFact` makes the fact the founder's.

@@ -1,3 +1,5 @@
+import { PICK_SENTENCE } from "@/lib/idea-finding/pick-text";
+
 /**
  * A TEXT FOR THE HOME SCREEN'S IDEA BOX, left by another screen on its way there.
  *
@@ -43,16 +45,17 @@ export function clearIdeaDraft() {
 }
 
 /**
- * PURE. The pick, for as long as the box still holds the text it came with. The
- * founder can add to that text. Once it is cleared, changed or replaced, Start
- * makes an ordinary project.
+ * PURE. The pick, for as long as the box still says that a problem was picked. The
+ * founder can change and add everything around that sentence. Without it (cleared,
+ * edited, another idea typed) Start makes an ordinary project.
  *
  * WORKED OUT FROM THE TEXT AND NEVER KEPT BESIDE IT, so that no edit can leave
- * the id of a pick behind another idea.
+ * the id of a pick behind another idea, and what is sent always says what the
+ * project is.
  */
 export function pickBehind(
-  { pick, text }: IdeaDraft,
+  { pick }: IdeaDraft,
   typed: string
 ): PickedProblem | null {
-  return pick && typed.includes(text) ? pick : null;
+  return pick && typed.includes(PICK_SENTENCE) ? pick : null;
 }

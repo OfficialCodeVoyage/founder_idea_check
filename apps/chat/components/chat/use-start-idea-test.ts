@@ -109,7 +109,9 @@ export function useStartIdeaTest(chatId: string) {
         projectId = result.projectId;
         if (!result.created) {
           toast.info(
-            "You started a project from this problem before. This is it, and nothing new was sent."
+            "You started a project from this problem before. This is it, and nothing new was sent.",
+            // The project has to load first, and this is why it opened.
+            { duration: 10_000 }
           );
           router.push(`/project/${projectId}`);
           return;

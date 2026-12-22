@@ -70,8 +70,8 @@ export async function PickedFrom({
     return (
       <Note>
         This project started from a problem that Find a problem suggested. The
-        run behind it was deleted, and its quotes with it. The suggestion still
-        does not count until you say it in your own words.
+        run behind it was deleted, and its quotes with it. A suggestion counts
+        only once you say it in your own words.
       </Note>
     );
   }
@@ -79,8 +79,8 @@ export async function PickedFrom({
     return (
       <Note>
         This project started from a problem that Find a problem suggested. Its
-        quotes are stored but can no longer be read. The suggestion still does
-        not count until you say it in your own words.
+        quotes are stored but can no longer be read. A suggestion counts only
+        once you say it in your own words.
       </Note>
     );
   }
@@ -104,8 +104,8 @@ export async function PickedFrom({
         <div className="space-y-3 border-t p-3">
           <p className="text-muted-foreground">
             The problem and the target user were suggested from these posts.
-            They are not evidence. Only you see them here: the assistant, your
-            facts and the gate do not.
+            They are not evidence. Only you see them: they are not in your
+            facts, and the assistant and the gate never read them.
           </p>
           <QuoteList quotes={candidate.quotes} />
         </div>

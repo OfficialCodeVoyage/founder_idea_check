@@ -15,6 +15,7 @@ import { SuggestedActions } from "@/components/suggested-actions";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { PICK_SENTENCE } from "@/lib/idea-finding/pick-text";
 import { PHASES } from "@/lib/phases/definitions";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/session-provider";
@@ -95,7 +96,12 @@ export function IdeaStart({
   const [description, setDescription] = useState(draft.text);
   const pick = pickBehind(draft, description);
   const hasLeftPick = draft.pick !== null && pick === null;
-  useEffect(clearIdeaDraft, []);
+  useEffect(() => {
+    clearIdeaDraft();
+    // Behind the text, where the founder can carry on typing.
+    const textarea = textareaRef.current;
+    textarea?.setSelectionRange(textarea.value.length, textarea.value.length);
+  }, []);
   const [isStarting, setIsStarting] = useState(false);
   // A synchronous latch beside the state: two Enters inside one frame both
   // read `isStarting` as false, and each would create a project.
@@ -160,6 +166,11 @@ export function IdeaStart({
     }
   };
 
+  const putPickBack = () =>
+    fillBox(
+      description.trim() ? `${PICK_SENTENCE} ${description}` : draft.text
+    );
+
   return (
     <section aria-labelledby={`${textareaId}-heading`} className="w-full">
       <h1
@@ -184,7 +195,7 @@ export function IdeaStart({
         <textarea
           aria-describedby={hintId}
           autoFocus
-          className="block max-h-[40svh] min-h-32 w-full resize-none bg-transparent px-4 pt-4 pb-2 text-base text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60 sm:min-h-36"
+          className="field-sizing-content block max-h-[40svh] min-h-32 w-full resize-none bg-transparent px-4 pt-4 pb-2 text-base text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60 sm:min-h-36"
           disabled={isStarting}
           id={textareaId}
           onChange={(event) => setDescription(event.target.value)}
@@ -230,15 +241,15 @@ export function IdeaStart({
         <output className="block text-sm">
           {hasLeftPick ? (
             <span className="mt-2 block rounded-md border border-notice-edge bg-notice-surface p-3 text-notice-on-surface">
-              You changed the text, so Start makes an ordinary project without
-              the problem you picked.{" "}
+              The text no longer says that you picked a problem, so Start makes
+              an ordinary project without it.{" "}
               <button
                 className="rounded-sm underline underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 disabled={isStarting}
-                onClick={() => fillBox(draft.text)}
+                onClick={putPickBack}
                 type="button"
               >
-                Put the text back
+                Put that back
               </button>
             </span>
           ) : null}

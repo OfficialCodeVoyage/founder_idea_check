@@ -22,7 +22,7 @@ exported as a folder of documents a coding agent can start from (PRD, planning, 
 | Deep research | multi-step web research tool (from ChatJS) that also searches through the sidecar | `tools/platform/deep-research/` |
 | Simulation | persona reactions to a pitch (OASIS, in the sidecar); a hypothesis generator, never evidence | `lib/research/simulation.ts`, `app/actions/run-simulation.ts` |
 | Businesses for sale | searches marketplaces for businesses close to an idea, with a permission gate per marketplace; never evidence (ADR-0006) | `lib/listings/{sources,types}.ts`, `lib/listings/adapters/`, `app/actions/scan-listings.ts` |
-| Idea finding | reads public posts about a market into ranked problems with word-for-word quotes; relevance, themes, the quote check and the score are code; a run is never evidence. Off by default, and without a screen so far | `lib/idea-finding/run.ts`, `app/actions/idea-finding.ts`, `lib/db/idea-finding-queries.ts` |
+| Idea finding | reads public posts about a market into ranked problems with word-for-word quotes; relevance, themes, the quote check and the score are code; a run is never evidence. Off by default | `lib/idea-finding/run.ts`, `app/actions/{idea-finding,problem-candidates}.ts`, `components/idea-finding/`, `lib/db/idea-finding-queries.ts` |
 | Export | a pure plan of every file and byte, returned by a server action and downloaded file by file | `lib/export/handoff.ts`, `app/actions/build-handoff.ts`, `components/export/` |
 | Data | Drizzle schema, queries, migrations | `lib/db/schema.ts`, `lib/db/migrations/` |
 | API surface | tRPC routers, server actions, route handlers | `trpc/routers/_app.ts`, `app/actions/`, `app/api/` |
@@ -133,6 +133,12 @@ Decisions that are cheap to undo by accident. The hard-to-reverse ones are ADRs.
   no read sent twice, nothing after 150 seconds. "Nothing was found" and "it could not be read" are never the same sentence.
 - One run at a time for one user is held in the memory of one server process (`app/actions/idea-finding.ts::runOnce`).
   Two processes would need a lock in the database.
+- The page does not follow a run. The server action answers once, at the end, and `last-start.ts` keeps in memory how the
+  user's last start stands, so that a page that was reloaded can say that a run goes on, or how it failed and what it cost.
+- A pick reaches a project through the home screen's idea box (`components/chat/idea-draft.ts`). Whether Start picks is
+  worked out from the text in the box and never kept beside it, so no edit leaves a pick behind another idea.
+- The quotes are shown in two places, the run and the facts screen of a project started from it
+  (`components/idea-finding/picked-from.tsx`), and go to no prompt.
 - Shared with businesses for sale: `lib/ai/{model-call,structured-call}.ts`, `lib/utils/time-limit.ts`,
   `lib/credits/charge-spend.ts`.
 

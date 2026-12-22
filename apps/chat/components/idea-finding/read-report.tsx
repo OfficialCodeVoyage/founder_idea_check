@@ -138,7 +138,7 @@ export function ReadReport({ result }: { result: IdeaFindingResult }) {
         </h2>
         {plan.painQueries.length > 0 ? (
           <p
-            className="mt-1 max-w-3xl text-muted-foreground text-xs [overflow-wrap:anywhere]"
+            className="mt-1 text-muted-foreground text-xs [overflow-wrap:anywhere]"
             dir="auto"
           >
             An AI chose what to look for: {plan.painQueries.join("; ")}.
@@ -163,7 +163,7 @@ export function ReadReport({ result }: { result: IdeaFindingResult }) {
           <h2 className="font-medium text-sm" id="run-missed">
             What this run missed
           </h2>
-          <ul className="mt-1 max-w-3xl list-disc space-y-1 ps-5 text-sm">
+          <ul className="mt-1 list-disc space-y-1 ps-5 text-sm">
             {missed.map((gap) => (
               <li className="[overflow-wrap:anywhere]" key={gap}>
                 {gap}

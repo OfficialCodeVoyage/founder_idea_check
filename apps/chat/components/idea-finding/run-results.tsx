@@ -23,7 +23,7 @@ function headingFor(count: number): string {
 /** Above the cards, so that it is read before any of them. */
 function NotEvidence() {
   return (
-    <div className="max-w-3xl space-y-1 rounded-md border border-notice-edge bg-notice-surface p-3 text-notice-on-surface text-sm">
+    <div className="space-y-1 rounded-md border border-notice-edge bg-notice-surface p-3 text-notice-on-surface text-sm">
       <p className="font-medium">
         These are signals from public posts, not evidence.
       </p>
@@ -46,7 +46,9 @@ export function RunResults({ run }: { run: StoredIdeaFindingRun }) {
   const { candidates, createdAt, market, result, spentCents } = run;
 
   return (
-    <div className="@container space-y-6 border-t pt-4">
+    // As wide as a card needs, so that a score stands beside its problem and not
+    // at the far end of the window.
+    <div className="@container max-w-4xl space-y-6 border-t pt-4">
       <section aria-labelledby="run-results" className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div className="min-w-0 space-y-1">
@@ -72,7 +74,7 @@ export function RunResults({ run }: { run: StoredIdeaFindingRun }) {
         </div>
 
         {result.thinReason ? (
-          <p className="max-w-3xl text-sm [overflow-wrap:anywhere]">
+          <p className="text-sm [overflow-wrap:anywhere]">
             {result.thinReason}
           </p>
         ) : null}
@@ -80,7 +82,7 @@ export function RunResults({ run }: { run: StoredIdeaFindingRun }) {
         {candidates.length > 0 ? (
           <>
             <NotEvidence />
-            <p className="max-w-3xl text-muted-foreground text-xs">
+            <p className="text-muted-foreground text-xs">
               The public-signal score multiplies four marks from 1 to 5: how
               often the problem comes up for people, how painful it is, how far
               they go to work around it, and what they say about paying. A 1 can

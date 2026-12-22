@@ -56,6 +56,8 @@ type Outcome =
   | { kind: "none" }
   | { kind: "finished"; runId: string }
   | { kind: "failed"; market: string; failure: FailedRun }
+  /** Said under the field. Its own arm, so that an older failure goes away. */
+  | { kind: "invalid" }
   | { kind: "refused"; message: ReactNode }
   /** Refused, for as long as the run for `other` goes on. */
   | { kind: "busy"; market: string; other: string }
@@ -201,11 +203,16 @@ export function RunForm({
   const isElsewhere = own === null && lastStart?.state.kind === "running";
   const hasWatched = useLookAgain(isElsewhere);
   const running = isElsewhere ? lastStart : own;
+  // Once the other run is over, its end is what there is to say.
+  const isBusyOver = ownOutcome.kind === "busy" && !(isElsewhere || isLoading);
   const outcome =
     own === null
-      ? withLastStart(ownOutcome, lastStart, hasWatched)
+      ? withLastStart(
+          isBusyOver ? NO_OUTCOME : ownOutcome,
+          lastStart,
+          hasWatched
+        )
       : NO_OUTCOME;
-  const isBusyOver = outcome.kind === "busy" && !(isElsewhere || isLoading);
 
   const form = useForm<RunFormValues>({
     defaultValues: {
@@ -226,6 +233,7 @@ export function RunForm({
       const result = await startIdeaFindingRun({ market });
       if (result.status === "invalid") {
         form.setError("market", { message: result.detail });
+        setOwnOutcome({ kind: "invalid" });
       } else {
         setOwnOutcome(outcomeOf(result, market));
       }
@@ -301,7 +309,7 @@ export function RunForm({
             />
           ) : null}
         </div>
-        {isBusyOver ? null : <OutcomeNotice outcome={outcome} />}
+        <OutcomeNotice outcome={outcome} />
       </form>
     </Form>
   );

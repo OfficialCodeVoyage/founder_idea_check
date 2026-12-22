@@ -40,7 +40,7 @@ function SourcesOff() {
     return null;
   }
   return (
-    <div className="max-w-2xl rounded-md border border-notice-edge bg-notice-surface p-3 text-notice-on-surface text-sm">
+    <div className="max-w-2xl rounded-md border bg-muted/60 p-3 text-sm">
       <p className="font-medium">
         {open.length > 0
           ? `A run will read ${NAMES.format(open.map(({ label }) => label))} only.`
@@ -75,7 +75,7 @@ async function IdeaFindingContent() {
         <p className="max-w-2xl text-muted-foreground text-sm">
           No idea yet? Type a market you know, for example hotels. IdeaGate
           reads public posts from the last 12 months and ranks the problems
-          people describe in them, each with their own words and a link.
+          people describe in them, with their own words and a link to each post.
         </p>
         <SourcesOff />
         <RunForm
@@ -85,8 +85,8 @@ async function IdeaFindingContent() {
         {run ? <RunResults run={run} /> : null}
         {latest.kind === "none" ? (
           <p className="text-muted-foreground text-sm">
-            No run yet. What a run finds is kept here, with what it could and
-            could not read.
+            No results yet. What a run finds is kept here, with what it could
+            and could not read.
           </p>
         ) : null}
         {latest.kind === "unreadable" ? (

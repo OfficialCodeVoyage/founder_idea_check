@@ -27,6 +27,8 @@ export function SidebarPageButton({
     <SidebarMenuButton asChild isActive={isActive} tooltip={label}>
       <InternalLink
         aria-current={isActive ? "page" : undefined}
+        // Collapsed, the sidebar shows the icon alone.
+        aria-label={label}
         href={href}
         onNavigate={() => setOpenMobile(false)}
       >

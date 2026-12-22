@@ -54,7 +54,7 @@ export function WaitingNotes({
       <p>
         {isOwn
           ? "You can leave this page or close it. The run goes on, and its result is stored and shown here. Only stopping the app ends it."
-          : "It was started before this page was loaded. You do not have to start it again: this page looks every few seconds and shows the result when it is there."}
+          : "You do not have to start it again. This page looks every few seconds and shows the result when it is there."}
       </p>
       {hasEarlierRun ? (
         <p>Until it ends, the problems below are from the run before.</p>

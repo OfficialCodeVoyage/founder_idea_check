@@ -46,7 +46,13 @@ export function DeleteRunButton({ runId }: { runId: string }) {
   return (
     <AlertDialog onOpenChange={setIsOpen} open={isOpen}>
       <AlertDialogTrigger asChild>
-        <Button className="shrink-0" size="sm" type="button" variant="ghost">
+        {/* On a phone it stands under the heading, so its text lines up there. */}
+        <Button
+          className="shrink-0 max-sm:-ms-2.5"
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
           <Trash2 aria-hidden className="size-4" />
           Delete this run
         </Button>

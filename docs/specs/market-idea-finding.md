@@ -1,51 +1,76 @@
-# Spec — Market idea finding (2026-11-12)
+# Spec — Market idea finding (2026-11-12, updated 2026-12-21)
 
-Status: proposed, nothing built. Code name `idea-finding`. Never "discovery": `lib/phases/definitions-discovery.ts`
-already means customer discovery. Paths are under `apps/chat/` unless they say otherwise.
+Status: approved by the owner on 2026-12-21, nothing built. Checked that day against `main` at #51, which holds the
+businesses-for-sale work this reuses (`lib/listings/`, ADR-0006). Code name `idea-finding`, never "discovery"
+(`lib/phases/definitions-discovery.ts` is customer discovery). Paths are under `apps/chat/` unless they say otherwise.
 
 **Goal:** a founder who knows a market but has no idea types it ("hotels"), gets 5–10 ranked problem candidates, each
 backed by verbatim public quotes with links, picks one, and starts a new project at phase 1.
-**Users / trigger:** a signed-in founder with no project yet, from a "Find a problem" sidebar entry; anonymous users
-never (they have no tools). **Not a phase:** `lib/phases/definitions.ts` refuses an intake phase, because a gate that
-cannot refuse teaches that gates are decoration. Idea finding has no gate; the new project's gate starts from zero.
+**Users / trigger:** a signed-in founder with no project yet, from a "Find a problem" sidebar entry beside "Businesses
+for sale". **Not a phase:** `lib/phases/definitions.ts` refuses an intake phase, because a gate that cannot refuse
+teaches that gates are decoration. Idea finding has no gate; the new project's gate starts from zero.
 
 ## User flow (hotels)
-1. The founder types `hotels` (1–200 chars; "independent hotels" narrows it) and sees the cost and "2–5 minutes".
-2. **Plan:** one model call names who works there (front-desk agent, night auditor, revenue manager), 8 pain queries
-   ("night audit takes hours") and up to 10 subreddits, each checked in code before use (r/hotels: 34,771 members).
-3. **Harvest → analyse → synthesise** (next section) runs as stages while a lane report fills in, lane by lane.
-4. **Browse:** 5–10 ranked cards, each with statement, target user, F×I×W×P and band, thread and community counts,
-   and 3–6 quotes with source, date and link (fewer cards only with a written reason). No author is fetched or shown.
-5. **Pick:** creates a Project named after the statement, with facts `problem_statement` and `target_user` of origin
-   `idea-finding`. Its first chat asks the founder to restate both in their own words and to plan interviews.
+1. The founder types `hotels` (1–200 chars). The form says a run takes 2–5 minutes and costs a few cents on their own
+   API keys. If Reddit is off (the default) it says so first, with the line that turns it on.
+2. **Plan:** one model call names who works there (front-desk agent, night auditor), 8 pain queries ("night audit takes
+   hours") and up to 10 subreddits, each checked in code before use (r/hotels: 34,771 members).
+3. **Harvest → analyse → synthesise** (below) in one server action, while the form shows a waiting state.
+4. **Browse:** 5–10 ranked cards with statement, target user, F×I×W×P and band, thread and community counts, and 3–6
+   quotes with source, date and link (fewer cards only with a written reason), then the lane report.
+5. **Pick:** opens the home screen's idea box with a short text that does not contain the statement. Start creates a
+   Project named after the statement, with facts `problem_statement` and `target_user` of origin `idea-finding`. Its
+   first chat asks the founder to restate both in their own words and to plan interviews.
 
 ## Scope
-**In (v1):** one market per run; Arctic Shift posts and comments; Hacker News stories and comments; semantic
-relevance; clustering; synthesis with a verbatim check; scoring in code; two tables; run and pick screens; a third
-fact origin; credit reserve and settle; flag `ai.tools.ideaFinding.enabled` (default false).
-**Out (v1):** a phase or gate; changing `lib/signals/audience.ts::COMMUNITY_TABLE` (no row of 5 matches hotels) or
-deep research's HN lane; `web-keyless` quotes (snippets from sites whose terms forbid scraping); Greenhouse and BLS
-(v2); every "avoid" source; comparing markets; scheduled re-runs; quotes as gate evidence.
+**In (v1):** one market per run; posts and comments from Arctic Shift and Hacker News; two tables; run and pick screens;
+a third fact origin; flag `features.ideaFinding` (default false; `ai.tools` is for what the chat model can call).
+**Out (v1):** a phase or gate; a run limit; changing `lib/signals/audience.ts::COMMUNITY_TABLE` (no row of 5 matches
+hotels) or deep research's HN lane; `web-keyless` quotes (snippets from sites whose terms forbid scraping); Greenhouse
+and BLS (v2); every "avoid" source; comparing markets; scheduled re-runs; quotes as gate evidence.
 
-## How candidates are found (`lib/idea-finding/`; everything is pure except the model and sidecar calls)
-- **Communities:** a proposed subreddit is kept only if Arctic Shift's lookup shows it exists, is not `over18` and has
-  ≥1,000 subscribers; dropped ones are listed (the prefix "hotel" also returned NSFW and TV-fan subreddits).
-- **Fetch:** per community, the newest posts and comments of the last 12 months; HN per query. It reuses
-  `lib/signals/provider.ts::runSignalHarvest` and `lib/signals/sidecar.ts::createSidecarSignalFetcher`, so the
-  permission gate (`decideProviderGate`; Python `sources/base.py::assert_permitted`, each `gate_reason`) and url
-  grounding (`apps/research/app/pipeline/grounding.py::ground_candidates`) apply unchanged. No new source id, only
-  `options`: `arctic-shift` `{kind: "posts"|"comments", recent: true}` (subreddit and window, no keyword);
-  `hackernews` `{tags: "comment"}` (`story_title` as title, `matches_a_content_word` skipped, author dropped).
-- **Caps (constants):** 6 communities, 100 items per community and kind, 8 queries × 2 tags × 25 HN hits; ≤1,200
-  items, ≤300 classified, ≤10 themes.
-- **Relevance:** `text-embedding-3-small` via `lib/embeddings/provider.ts`. An item is kept when
-  `max(cosineSimilarity(item, query_i)) >= RELEVANCE_MIN` (start 0.35, set from the hotels QA run). Word overlap is
-  not enough: HN comments for "hotel front desk software" gave 18 hits, and 2 of the first 10 were on topic.
-- **Classify:** batches of 25. Per item: `speaker` (`works-in-market`|`customer`|`vendor`|`unclear`), `pain` (one
+## Reuse, do not build a second one
+| Need | Use |
+|---|---|
+| Engine shape: injected calls, a time limit per step, never throws | `lib/listings/scan.ts::runListingScan`, `withTimeLimit` |
+| Untrusted text in a prompt, answers by reference number | `lib/listings/model-call.ts::asPromptData`, `lib/listings/match.ts::judgeListings` |
+| Model calls, effort, model knob | `lib/listings/model-adapter.ts::createListingModelCalls`; call path `ideaFinding` (low effort) and `ai.workflows.ideaFinding`, added everywhere `listings` is (`CALL_EFFORT`, `CALL_PATH_OPTIONS`, `lib/config-schema.ts`, `lib/ai/gateway-model-defaults.ts`) |
+| Spend | `CostAccumulator`, `chargeUsageTo`, `deductCredits`, as in `app/actions/scan-listings.ts::chargeScan` |
+| Source gate, fetch, lane report | `tools/platform/deep-research/deployment-mode.ts::currentDeployment`, `runSignalHarvest`, `createSidecarSignalFetcher`, `describeLanes`, `ResearchLanes` |
+| Why a source was not searched and what to set | the wording of `lib/listings/lane-notes.ts::offNote`, for `RESEARCH_ENABLED_SOURCES` |
+| Stored result; "none" and "unreadable" kept apart | `lib/db/listing-queries.ts` (`toStorableJson`, `UnreadableListingScanError`), `components/listings/latest-scan.ts` |
+| Handing the pick to the idea box | `components/chat/idea-draft.ts::leaveIdeaDraft`, `components/chat/use-start-idea-test.ts::useStartIdeaTest` |
+
+A helper private to a listings file moves to a shared file in the PR that first needs it; both features import it.
+
+## How candidates are found (`lib/idea-finding/`; pure, with injected model and sidecar calls)
+One awaited server action runs all of it, as for listings: no stages, lease or polling, and nothing relies on `after()`.
+- **Communities:** a new sidecar route `POST /v1/communities` (behind `require_caller` and the source gate) asks Arctic
+  Shift's `/api/subreddits/search` about each proposed name. One is kept only if it exists, is not `over18` and has
+  ≥1,000 subscribers; dropped and unanswered ones are listed.
+- **Fetch:** per community, the newest posts and comments of the last 12 months; HN per query. It goes through
+  `runSignalHarvest`, so the permission gate (`decideProviderGate`, `assert_permitted`) and url grounding
+  (`ground_candidates`) apply unchanged. No new source id, only `options`:
+  - `arctic-shift` `{subreddits: [one], kind: "posts"|"comments", recent: true}`: no keyword (today the adapter refuses
+    that) and one subreddit per call (`_MAX_SUBREDDITS_PER_CALL` stops at two). A comment gets the title "Comment in
+    r/hotels", because `sanitizeSignals` drops a signal without one.
+  - `hackernews` `{tags: "comment"}`: searches the comment text, takes `story_title` as title, and skips
+    `matches_a_content_word` and the points floor (a comment has no points, so today's floor would drop every one).
+  - both send a new optional `thread_id` (Reddit `link_id`, HN `story_id`; `DemandSignal.threadId`). An HN comment's
+    link does not name its thread, so without it two comments in one thread would pass the two-thread rule.
+- **Pace:** the archive is asked one call at a time, the engine waits out the lane's cool-down (20–60 s) and stops
+  asking after 150 s; communities it did not reach are listed. The whole run ends within about five minutes.
+- **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 25 HN hits; the newest
+  1,200 signals are kept and the report says how many were left out; ≤300 classified, ≤10 themes.
+- **Relevance:** `text-embedding-3-small` via `lib/embeddings/provider.ts::getEmbeddingProvider`. A signal is kept when
+  `max(cosineSimilarity(signal, query_i)) >= RELEVANCE_MIN` (start 0.35, set from the hotels QA run). Word overlap is
+  not enough: of the first 10 HN comments for "hotel front desk software", 2 were on topic. With no `OPENAI_API_KEY` the
+  provider is null: the run refuses before it spends anything and names the variable.
+- **Classify:** batches of 25. Per signal: `speaker` (`works-in-market`|`customer`|`vendor`|`unclear`), `pain` (one
   sentence), `span` (verbatim) and `levels` (1–5 per rubric dimension shown, using the bands in
-  `prompts/persona/problem-validation-rubric.md`). An item with no pain is dropped.
-- **Cluster:** greedy leader clustering on each `pain` embedding, cosine `>= THEME_MIN` (start 0.75), largest first.
-  The sidecar's `pipeline/cluster.py` is not reused: it is lexical and merges one story across sources.
+  `prompts/persona/problem-validation-rubric.md`). A signal with no pain is dropped.
+- **Cluster:** greedy leader clustering on each `pain` embedding, cosine `>= THEME_MIN` (start 0.75), largest first. The
+  sidecar's `pipeline/cluster.py` is lexical, so it is not reused.
 
 ## Scoring (code, never the model): `lib/idea-finding/score.ts::scoreCandidate`
 ```ts
@@ -60,118 +85,150 @@ const eligible = (c) => c.quotes.length >= 3 && c.distinctThreads >= 2 && worksI
 Cards call it a "public-signal score", not a validation score; the gate never reads it.
 
 ## Verbatim quotes: `lib/idea-finding/verify-quote.ts::verifyQuote`
-The model cites an item id and a quote, never a url. Code requires the item to be from this run, the quote to be
-20–300 chars, and `norm(item.title + "\n" + item.snippet).includes(norm(quote))` (`norm`: NFKC, straight quotes,
-collapsed whitespace, case kept). A failing quote is dropped, never repaired; a candidate left with fewer than 3 is
-dropped and counted in `thinReason`. Url, date and source come from the stored item (≤500 chars from the sidecar),
-so every link was fetched in this run; quoted items stay on the run so the check can be replayed.
+The model cites a reference number and a quote, never a url. Code requires the signal to be from this run, the quote to
+be 20–300 chars, and `norm(text).includes(norm(quote))`, where `text` is title and snippet for a post or story and the
+snippet alone for a comment, whose title is not its author's words (`norm`: NFKC, straight quotes, collapsed whitespace,
+case kept). A failing quote is dropped, never repaired; a candidate left with fewer than 3 is dropped and counted in
+`thinReason`. Url, date and source come from the signal, so every link was fetched in this run; quoted signals stay on
+the run so the check can be replayed.
 
-## Data model (one migration; CHECKs hand-written per `.claude/rules/db.md`)
-- `IdeaFindingRun`: `id`, `userId` → User (cascade, indexed), `market` (CHECK 1–200 chars), `stage` (`planning` |
-  `fetching` | `analysing` | `synthesising` | `done` | `failed`, CHECK), `failureReason` (CHECK: set ⇔ `failed`),
-  `leaseUntil`, `plan` jsonb (roles, queries, checked communities), `lanes` jsonb (`describeLanes` rows from
-  `tools/platform/deep-research/lane-report.ts`, plus communities), `items` jsonb (no author; pruned to quoted items
-  at `done`), `thinReason`, `reservedCents`, `spentCents` (CHECK ≥ 0), timestamps.
+## Data model (PR 3, migration `0057`; CHECKs hand-written per `.claude/rules/db.md`)
+- `IdeaFindingRun`: `id`, `createdAt`, `userId` → User (cascade, indexed), `market` (CHECK 1–200 chars), `result` jsonb
+  (plan, checked communities, lanes, quoted signals only, `thinReason`), parsed on read; `spentCents` (CHECK ≥ 0). It is
+  written once, when the run ends, so signals nobody quoted are never stored.
 - `ProblemCandidate`: `id`, `runId` → run (cascade, indexed), `rank` (1–10, unique per run), `problemStatement`,
-  `targetUser`, `quotes` jsonb `[{itemId, sourceId, url, publishedAt, text, speaker, levels}]` (CHECK length ≥ 3),
+  `targetUser`, `quotes` jsonb `[{sourceId, threadId, url, publishedAt, text, speaker, levels}]` (CHECK length ≥ 3),
   `frequency`/`intensity`/`workarounds`/`wtp` (CHECK 1–5), `rubricScore` (CHECK = their product), `distinctThreads`,
-  `distinctCommunities`, `pickedProjectId` → Project (set null).
-- Reads put the owner in the `WHERE` (join to `IdeaFindingRun.userId`, as `getAllMessagesByProjectId` does): not
-  yours and missing both answer NOT_FOUND. `ProjectFact.origin` gains `idea-finding` with a new CHECK
-  `ProjectFact_origin_known` (`DO` block); `ProjectFact_origin_coherent` still holds; confidence is 40.
+  `distinctCommunities`, `pickedProjectId` → Project (set null, indexed).
+- `lib/db/idea-finding-queries.ts` puts the owner in the `WHERE` (join to `IdeaFindingRun.userId`, as
+  `getAllMessagesByProjectId` does): not yours and missing are the same answer. `pickCandidate` is the only writer of
+  the new origin: one transaction creates the project and both facts (confidence `MIN_FACT_CONFIDENCE`, 40) and sets
+  `pickedProjectId`; picking again opens that project.
 
 ## Keeping the new origin out of evidence (PR 1, before anything else)
-The origin is a two-value union repeated in `lib/phases/types.ts::KnownFactSchema`, `lib/phases/context.ts`,
-`lib/phases/runtime.ts`, `lib/db/schema.ts`, `lib/export/grounding.ts` and `components/project/fact-row.tsx`, and
+The origin is a two-value union written out in `lib/phases/types.ts::KnownFactSchema`, `context.ts::StoredFact`,
+`runtime.ts::toStoredFacts`, `lib/db/schema.ts::projectFact` and `components/project/fact-row.tsx`, and
 `gate.ts::renderFacts` marks only `founder`: a third value would reach the judge looking extracted. Fix: one
-`FACT_ORIGINS` const in `types.ts` that all of them derive from, and an exhaustive `switch` in `renderFacts`. Then:
+`FACT_ORIGINS` const in `types.ts` that all of them derive from (`lib/export/grounding.ts::FactOrigin` already derives),
+an exhaustive `switch` in `renderFacts`, and migration `0056` with the CHECK `ProjectFact_origin_known` (`DO` block;
+`ProjectFact_origin_coherent` still holds). Then:
 1. `renderFacts` appends ", suggested by market idea finding from public posts; not stated by the founder; not
-   evidence". It reaches the judge, the extractor and the per-turn block (`context.ts`), as Incident 5 requires.
+   evidence". It reaches the judge, the extractor and the per-turn block (`context.ts`), as Incident 5 requires, and
+   `lib/phases/directive.ts` tells the interviewer to ask for both facts in the founder's own words.
 2. `evaluateGate` leaves `idea-finding` facts out of `factCount`: a project holding only them BLOCKs `no-facts-yet`.
-3. `decideGate` gains `suggestedOnlyKeys`: an `artifact-exists` criterion whose fact is `idea-finding` drops from
-   `met` to `partial` (gap: "the founder's own statement of <key>"), and a blocking partial BLOCKs.
-4. `extract.ts::reconcileFacts` always lets an extraction replace an `idea-finding` fact (own branch, before the
-   confidence test): that is how the founder's own words take over.
-5. Export: `originOf` carries it, no confidence band (the number is the system's), `FACTS.md` and the PRD mark it.
-   ADR-0006 records all this (it extends ADR-0003, which is not edited), plus a `CONTEXT.md` row.
+3. `decideGate` gains `suggestedOnlyCriteria`, ids that `evaluateGate` works out (`GateCriterionMeta` has no fact key):
+   an `artifact-exists` criterion whose fact is `idea-finding` drops from `met` to `partial` (gap: "the founder's own
+   statement of <key>"), and a blocking partial BLOCKs.
+4. The founder's words take over, and only theirs:
+   - `extract.ts::reconcileFacts` lets an extraction replace an `idea-finding` fact in its own branch, before the
+     "unchanged" and confidence tests, but only when its `evidence` is found (after `norm`) in the founder's own turn.
+     It also reads the assistant's reply, so an interviewer repeating the suggestion would otherwise launder it.
+   - `buildExtractionPrompt` says "do not repeat unchanged". When such a fact is present, and only then, it adds: emit
+     the founder's restatement even if the value is the same.
+   - `lib/db/fact-upsert.ts::PROJECT_FACT_UPSERT_SET` never writes `origin`, so the row would stay `idea-finding` and
+     BLOCK for ever. It must turn that value into `extracted` and leave the others alone.
+   - Correct on the facts screen also works: `correctProjectFact` makes the fact the founder's.
+5. Export: `originOf` carries it, no confidence band (the number is the system's), `FACTS.md` and the PRD mark it, and
+   `decideExportReadiness` does not count it, so a project holding only suggestions is refused like an empty one.
+   ADR-0007 records all this; it extends ADR-0003, which is not edited.
 
-## Sources (terms and API docs re-read 2026-11-12; probes used generic queries only)
-| Source | What we take | Keyless? | Terms verdict + URL | Rate limits |
-|---|---|---|---|---|
-| Arctic Shift (Reddit archive) | posts and comments: ≤500-char text, date, score, permalink; `fields` excludes author | yes | **Use (v1)**, API only (repo has no licence). README: "this is a free service, so be considerate". https://github.com/ArthurHeitmann/arctic_shift/blob/master/api/README.md | none fixed: "a couple requests per second" is fine; dynamic 429 with `X-RateLimit-Reset`. Ours: 1/s (`ARCTIC_SHIFT_LIMITER`) |
-| Hacker News (Algolia) | stories and comments: text, date, points, permalink; no author | yes | **Use (v1)**, API only: the YC terms HN links as "Legal" forbid "data mining, robots, scraping" of the site (https://www.ycombinator.com/legal/). https://hn.algolia.com/api | 10,000 requests/hour per IP |
-| Greenhouse Job Board API | job titles and descriptions of named companies | yes: "authentication is not required for any GET endpoints" | **Use, v2.** Cannot search across boards: 1 of 8 guessed hospitality-tech board tokens existed. https://docs.greenhouse.io/job-board.html | none stated |
-| BLS Public Data API | an employment series for market size (CES7072110001 answered) | v1 yes; v2 free key | **Use, v2.** Cite the access date and the required "cannot vouch for the data" sentence. https://www.bls.gov/developers/termsOfService.htm | v1 25 queries/day, 25 series/query; v2 500/day |
-| Stack Exchange API | Q&A text | yes (shared IP quota) | **Care, not v1.** Must show Stack Exchange as the source (CC BY-SA); little content from hotel staff. https://stackoverflow.com/legal/api-terms-of-use | >30 req/s per IP is banned; honour `backoff`; a key gives 10,000/day (https://api.stackexchange.com/docs/throttle) |
-| Apple App Store review RSS | nothing | yes | **Avoid automated use** (was "care"): https://itunes.apple.com/robots.txt has `Disallow: /*/rss/*` | — |
-| HotelTechReport | nothing | — | **Manual reading only**: §3.5, downloading and digital copying "are only permitted for personal non-commercial use". https://help.hoteltechreport.com/legal/terms-conditions | — |
-| G2 | nothing | — | **Avoid**: §8 bars "robots, crawlers, scrapers… or other automated means" (updated 2026-11-05). https://legal.g2.com/terms-of-use | — |
-| Capterra | nothing | — | **Avoid**: its terms page answers 403 to an automated client, so the text was not read. https://www.capterra.com/legal/terms-of-use/ | — |
-| Google Play reviews | nothing | — | **Avoid**: no public API for other apps' reviews; Google bars "using automated means to access content" against robots.txt. https://policies.google.com/terms | — |
-| Trade press (checked: Skift) | nothing | — | **Avoid**: bars tools "designed to data mine or scrape Skift content". https://skift.com/terms/ (other titles unchecked) | — |
-| Private groups (Facebook, Slack, LinkedIn) | nothing | — | **Avoid**: behind a login, so reading them passes an access control (policy; no terms checked) | — |
+## Sources (terms and API docs read 2026-11-12, not re-read since; probes used generic queries only)
+| Source | What we take | Terms verdict + URL | Limits |
+|---|---|---|---|
+| Arctic Shift (Reddit archive) | posts and comments: ≤500-char text, date, score, permalink; `fields` excludes author | **Use (v1)**, API only (repo has no licence). "this is a free service, so be considerate". https://github.com/ArthurHeitmann/arctic_shift/blob/master/api/README.md | keyless, but off until named in `RESEARCH_ENABLED_SOURCES`; dynamic 429; ours 1/s (`ARCTIC_SHIFT_LIMITER`) |
+| Hacker News (Algolia) | stories and comments: text, date, points, permalink; the author stops at the sidecar's per-author cap | **Use (v1)**, API only: the YC terms forbid "data mining, robots, scraping" of the site (https://www.ycombinator.com/legal/). https://hn.algolia.com/api | keyless, on by default; 10,000 requests/hour per IP |
 
-## Cost per run (estimate, not measured: no OpenAI call was made for this spec)
-Caps × prices in `lib/ai/model-capabilities.ts::MODEL_CAPABILITIES` (`gpt-5.6-luna` $0.20 in / $1.20 out per million
-tokens, `gpt-5.6-terra` $2 / $12, `text-embedding-3-small` $0.02), ~130 tokens an item (500 chars), reasoning tokens
-0–1× the visible output. Calls, tokens in / out per call, cents: plan 1 luna, 1.5k / 1–2k, 0.2–0.3; embed 1–2
-batches, ~160k, 0.3; classify ≤12 luna, 4.1k / 1.25–2.5k, 2.8–4.6; synthesise ≤10 luna, 3k / 0.8–2k, 1.6–3.0.
-**A run is about 5–9¢** (≤23 model calls plus embeddings), or about 19–35¢ with terra for synthesis. A run
-reserves 10¢ with `lib/db/credits.ts::reserveCredits`, settles through `lib/credits/cost-accumulator.ts::CostAccumulator`
-and returns the rest with `addCredits`. Model knob: `ai.tools.ideaFinding.model` (default luna). New accounts get 50¢.
+**Later (v2):** Greenhouse job boards (https://docs.greenhouse.io/job-board.html; cannot search across boards) and BLS
+employment series (https://www.bls.gov/developers/termsOfService.htm; cite the access date and its "cannot vouch for the
+data" sentence). **Care, not v1:** Stack Exchange (https://stackoverflow.com/legal/api-terms-of-use; CC BY-SA, must be
+named as the source).
 
-## Interfaces touched
-Routes `app/(chat)/idea-finding/` and `.../[runId]/`; `app/actions/idea-finding.ts` (`startIdeaFindingRun`,
-`advanceIdeaFindingRun`, `pickProblemCandidate`); a tRPC `ideaFinding` router (list, get) on `protectedProcedure`;
-the tables; sidecar `arctic_shift.py`, `hackernews.py`; `chat.config.ts`, `lib/config-schema.ts`. An advance runs
-one stage (≤60 s, idempotent, under `leaseUntil`), polled by the run page: nothing relies on `after()` (CONCERNS 5).
+**Avoid** automated use of Apple's review RSS (https://itunes.apple.com/robots.txt disallows it), G2 (§8 of
+https://legal.g2.com/terms-of-use), Google Play reviews (https://policies.google.com/terms), Skift
+(https://skift.com/terms/; other trade press unchecked), HotelTechReport (§3.5, personal reading only:
+https://help.hoteltechreport.com/legal/terms-conditions), Capterra (its terms page answered 403, so unread) and private
+groups (behind a login).
+
+## Cost per run (an estimate, to be measured in PR 7: no paid call was made for this spec)
+Prices per million tokens: `claude-haiku-5-5` $0.10 in / $0.50 out
+(`lib/ai/gateways/anthropic-models.ts::ANTHROPIC_MODELS`), `text-embedding-3-small` $0.02
+(`lib/embeddings/text.ts::embeddingCostCents`). Guesses: ~130 tokens a signal (500 chars), thinking 0–1× the visible
+output.
+
+| Step | Calls | Tokens in / out per call | Cents in + out |
+|---|---|---|---|
+| Plan | 1 | 1.5k / 1–2k | 0.02 + 0.05–0.10 |
+| Embed 1,200 signals, then 300 pains | 2 | 162k in all | 0.32 |
+| Classify | ≤12 | 4.1k / 1.25–2.5k | 0.49 + 0.75–1.50 |
+| Synthesise | ≤10 | 3k / 0.8–2k | 0.30 + 0.40–1.00 |
+
+**A full run is about 2.3–3.7¢, recorded as 3–4¢** (`CostAccumulator.settle` rounds up). With `maxOutputTokens` 8,000 on
+each of the 23 calls it cannot pass about 10¢. Haiku 5.5 charges five times both rates for a prompt over 100,000 tokens;
+the largest here is about 4,100. Keep the batches: all 1,200 signals in one prompt (156k) would cost 7.8¢ for input
+alone. `deductCredits` records the spend after the run, failed or not. The balance is a meter: nothing is reserved or
+refused.
 
 ## Risks / rollback
-- **Arctic Shift is unreliable** ("No uptime or performance guarantees"): in the probes 3 of 3 keyword searches got
-  422 "Timeout. Maybe slow down a bit"; 2 of 4 keyword-free fetches and 1 of 2 subreddit lookups answered. Hence the
-  window fetch, the adapter's cool-downs, and a thin label on a run that finishes on HN alone.
-- **Guests drown out operators:** HN "hotel" stories are mostly guest stories; `speaker` and the eligibility rule
-  keep candidates on people who work in the market. **Invented quotes** fail `verifyQuote`; a real but unrepresentative
-  quote can still be cited, so cards show thread counts. **Gate laundering:** origin rules 2–3 are code with tests.
-- **Personal data:** public text, no author, ≤300 chars, deleted with the run; Reddit's terms still govern the content
-  (the repo's position: `apps/research/app/sources/reddit_gate.py`). **Rollback:** the flag hides the screens and the
-  migration only adds; the origin value stays once used, hence an ADR.
+- **Arctic Shift is unreliable** ("No uptime or performance guarantees"): in the probes 3 of 3 keyword searches timed
+  out, and 2 of 4 keyword-free fetches and 1 of 2 subreddit lookups answered. Hence the window fetch, the pauses, a
+  state per community, and a thin label on a run that finishes on HN alone.
+- **One long request:** if the page closes, the server still finishes and stores the run, and the form says to reload
+  before running again. If the app stops mid-run, the run and the record of its spend are lost.
+- **Guests drown out operators** in HN "hotel" stories; `speaker` and the eligibility rule keep candidates on people who
+  work in the market. A real but unrepresentative quote can still be cited, so cards show thread counts.
+- **Personal data:** public text, no author, ≤300 chars a quote and ≤500 a signal; Reddit's terms still govern it
+  (`apps/research/app/sources/reddit_gate.py`). v1 has no delete button: a run goes when its user does.
+- **Rollback:** the flag hides the screens and the migrations only add; the origin value stays once used, hence an ADR.
 
 ## Done when
-1. `hotels` gives a `done` run with 5–10 candidates (or fewer with a `thinReason`); the lane report names every lane
-   and community with its count or failure. In hosted mode with `arctic-shift` refused, it reports why and carries on.
-2. Every shown quote passes `verifyQuote` (a test drops a paraphrase and a quote citing another run's item), and
-   tests for `scoreCandidate` pin the formula, the bands, the two-thread rule and the order.
+1. `hotels` gives a stored run with 5–10 candidates (or fewer with a `thinReason`); the report names every lane and
+   community with its count or failure. With `arctic-shift` not enabled it says what to set, and the run carries on.
+2. Every shown quote passes `verifyQuote` (a test drops a paraphrase, a quote from another run's signal and a quote
+   found only in a comment's title), and tests for `scoreCandidate` pin the formula, the bands, the two-thread rule and
+   the order.
 3. A pick creates one project with exactly the two facts (`idea-finding`, confidence 40), marked on the facts screen.
-4. `lib/phases/gate.test.ts`: with only those facts, a stub judge saying all `met` still BLOCKs (`no-facts-yet`); with
-   one extracted fact added, `problem-statement` is `partial`. `extract.test.ts`: an extraction replaces an
-   `idea-finding` fact. `runtime.test.ts`: the marker reaches the judge and the extractor.
-5. Another user's run or candidate answers NOT_FOUND; `spentCents` equals the drop in `UserCredit.credits`.
+4. `gate.test.ts`: with only those facts, a stub judge saying all `met` still BLOCKs (`no-facts-yet`); with one
+   extracted fact added, `problem-statement` is `partial`. `extract.test.ts`: the founder's words replace an
+   `idea-finding` fact, the assistant's do not. `fact-upsert.test.ts`: the origin changes with them. `runtime.test.ts`:
+   the marker reaches the judge and the extractor.
+5. Another user's run or candidate answers "not found"; `spentCents` equals the drop in `UserCredit.credits`.
 6. `bun run verify`, `bun run test:unit` and the sidecar's pytest pass.
 
-**End-to-end:** dev services up; migration applied to `ic-pg` with `psql` (never `db:migrate`); venv sidecar with
-`RESEARCH_ENABLED_SOURCES=hackernews,arctic-shift`; `PORT=3100 bun run dev:local`; sign in at `/api/dev-login`; flag
-on; run `hotels` (paid: ask first); compare credits; pick the top candidate; send one chat turn; read the phase-1
-verdict, the facts screen and the exported `FACTS.md`; record it all on a local HTML compare page.
+## Build order (seven small PRs; each leaves `main` working and passes `verify` and its tests)
+1. **Origin safeguards:** rules 1–5, `norm`, fact row, migration `0056`, ADR-0007, `CONTEXT.md`, `docs/DATABASE.md`,
+   `.claude/rules/phases-gate.md`. Nothing writes the origin yet. *Verify:* "Done when" 4 and the export tests; replay
+   the chain on a throwaway database.
+2. **Sidecar:** the options, `thread_id`, `/v1/communities`, `apps/research/README.md`, `THIRD_PARTY-research.md`, the
+   route list in `docs/ARCHITECTURE.md`. Requests without the new options behave as today. *Verify:* pytest, no network.
+3. **Storage:** the stored shapes (`types.ts`), both tables, migration `0057`, the queries, `docs/DATABASE.md`,
+   `CONTEXT.md`. *Verify:* replay; there, another user's id finds nothing and a second pick adds no project.
+4. **Pure core:** plan schema, relevance, clustering, `verifyQuote`, `scoreCandidate`, the module's row in
+   `docs/ARCHITECTURE.md`. *Verify:* "Done when" 2.
+5. **Run engine:** steps, time limits, model calls, spend, lane report, the flag (off), and
+   `app/actions/idea-finding.ts::startIdeaFindingRun`, which checks the session and the flag itself. *Verify:* whole
+   runs with fake calls, failing at each step in turn; the action refuses while the flag is off.
+6. **Screens and pick** (`app/(chat)/idea-finding/`, `frontend-design` skill): the idea-box draft carries the candidate
+   id, and `useStartIdeaTest` then calls `pickProblemCandidate` instead of `project.create`; the "where this came from"
+   panel; `app/privacy/page.tsx`. *Verify:* flag on locally, a hand-made run, desktop and phone screenshots looked at;
+   no paid run (pressing Start costs one ordinary chat turn).
+7. **STOP. This PR starts with a paid run and needs the owner's separate yes at that moment;** approving this spec is
+   not that yes. Then the hotels run: set `RELEVANCE_MIN` and `THEME_MIN`, replace the estimate with the measured cost,
+   turn the flag on. *Verify:* "Done when" 1, 3 and 5 for real.
 
-## Build order (small PRs; each passes `verify` and its tests)
-1. Origin groundwork (rules 1–5, `FACT_ORIGINS`, fact row, CHECK migration, ADR-0006, `CONTEXT.md`); nothing visible.
-2. Sidecar options with pytest, `apps/research/README.md`, `THIRD_PARTY-research.md`.
-3. Tables, migration, owner-filtered queries, `docs/DATABASE.md`.
-4. Pure core with tests: plan schema, relevance, clustering, `verifyQuote`, `scoreCandidate`.
-5. Run engine (stage advance, lease, model calls, credits, lane report) behind the flag, off.
-6. Screens (frontend-design skill pass), `docs/ARCHITECTURE.md`; pick → project with a one-line note in
-   `lib/phases/directive.ts` for projects holding `idea-finding` facts.
-7. Paid hotels QA run (ask first): set `RELEVANCE_MIN` and `THEME_MIN`, measure the real cost, then turn the flag on.
+**The hotels run:** `0056` and `0057` applied to `ic-pg` with `psql` (never `db:migrate`); app and venv sidecar both
+with `RESEARCH_ENABLED_SOURCES=hackernews,arctic-shift`; `PORT=3100 bun run dev:local`; sign in at `/api/dev-login`; run
+`hotels`; compare credits; pick the top candidate; send one chat turn; read the phase-1 verdict, the facts screen and
+the exported `FACTS.md`; record it on a local HTML compare page.
 
-## Decisions needed from owner (recommendation first)
-1. **Names:** recommend feature "market idea finding", code and origin `idea-finding`, tables `IdeaFindingRun` /
-   `ProblemCandidate`.
-2. **Synthesis model:** recommend luna (~5–9¢ a run) over terra (~19–35¢); revisit after the hotels QA.
-3. **Greenhouse and BLS:** recommend v2. Greenhouse cannot search across boards; BLS gives size, not pain.
-4. **Apple review RSS:** recommend "avoid" for automated use (robots.txt disallows the feed path).
-5. **Community list:** recommend running straight through and showing it, with a re-run after edits, not a confirm
-   stop; the subreddit check already removes NSFW and missing names.
-6. **Quotes in the project:** recommend a read-only "where this came from" panel; never transcript, facts or judge.
-7. **Runs per user:** recommend 3 a day while the 50¢ balance has no top-up (CONCERNS rank 12).
-8. **Deep research's HN lane** (CONCERNS rank 11): recommend a follow-up PR that reuses this relevance function.
+## Decisions (owner, 2026-12-21)
+All eight recommendations of 2026-11-12 are accepted; the move to Claude and the end of the balance changed 2 and 7.
+1. **Names:** "market idea finding", code and origin `idea-finding`, tables `IdeaFindingRun` / `ProblemCandidate`.
+2. **Models:** `claude-haiku-5-5` for every text call, synthesis included; judge its quality after the hotels run.
+   Embeddings stay on OpenAI.
+3. **Greenhouse and BLS:** v2.
+4. **Apple review RSS:** avoided for automated use.
+5. **Community list:** shown after the run, which does not stop to confirm it; edit and re-run.
+6. **Quotes in the project:** a read-only "where this came from" panel; never transcript, facts or judge.
+7. **Runs per user:** no limit. "3 a day" protected a signed-in balance the app no longer has.
+8. **Deep research's HN lane** (CONCERNS 11): a follow-up PR reuses this relevance function.
+9. **Order:** the gate safeguards come first, with their tests; the paid hotels run waits for its own yes.

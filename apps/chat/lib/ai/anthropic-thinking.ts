@@ -115,6 +115,8 @@ type AnthropicEffort = "low" | "medium" | "high";
  *  - research: `low`. Every deep-research call runs against the research
  *    clock and an output cap that is a time budget (see
  *    tools/platform/deep-research/configuration.ts), so thinking must not eat it.
+ *  - listings, ideaFinding: `low`. Many short texts read against a schema, each
+ *    call inside a time limit, and code decides what is shown and in which order.
  *
  * Applied per call path by `getLanguageModel(id, path)` from the table in
  * `call-paths.ts`, which also holds the deep-research paths that take the
@@ -129,6 +131,7 @@ export const CALL_EFFORT = {
   followups: "low",
   research: "low",
   listings: "low",
+  ideaFinding: "low",
 } as const satisfies Record<string, AnthropicEffort>;
 
 /**

@@ -74,6 +74,8 @@ export interface ModelDefaultsFor<G extends GatewayType> {
     extract: GatewayModelIdMap[G];
     /** Matches businesses for sale to an idea (lib/listings/). */
     listings: GatewayModelIdMap[G];
+    /** Reads public posts about a market for problems (lib/idea-finding/). */
+    ideaFinding: GatewayModelIdMap[G];
     pdf: GatewayModelIdMap[G];
     chatImageCompatible: GatewayModelIdMap[G];
   };
@@ -98,6 +100,7 @@ const vercelDefaults = {
     title: "openai/gpt-5-nano",
     extract: "openai/gpt-5-nano",
     listings: "openai/gpt-5-nano",
+    ideaFinding: "openai/gpt-5-nano",
     pdf: "openai/gpt-5-mini",
     chatImageCompatible: "openai/gpt-4o-mini",
   },
@@ -171,6 +174,7 @@ const openrouterDefaults = {
     title: "openai/gpt-5-nano",
     extract: "openai/gpt-5-nano",
     listings: "openai/gpt-5-nano",
+    ideaFinding: "openai/gpt-5-nano",
     pdf: "openai/gpt-5-mini",
     chatImageCompatible: "openai/gpt-4o-mini",
   },
@@ -248,6 +252,7 @@ const openaiDefaults = {
     title: "gpt-5-nano",
     extract: "gpt-5-nano",
     listings: "gpt-5-nano",
+    ideaFinding: "gpt-5-nano",
     pdf: "gpt-5-mini",
     chatImageCompatible: "gpt-4o-mini",
   },
@@ -313,6 +318,7 @@ const openaiCompatibleDefaults = {
     title: "gpt-5-nano",
     extract: "gpt-5-nano",
     listings: "gpt-5-nano",
+    ideaFinding: "gpt-5-nano",
     pdf: "gpt-5-mini",
     chatImageCompatible: "gpt-4o-mini",
   },
@@ -375,6 +381,7 @@ const litellmDefaults = {
     title: "openai/gpt-4o-mini",
     extract: "openai/gpt-4o-mini",
     listings: "openai/gpt-4o-mini",
+    ideaFinding: "openai/gpt-4o-mini",
     pdf: "openai/gpt-4o-mini",
     chatImageCompatible: "openai/gpt-4o-mini",
   },
@@ -432,6 +439,7 @@ const anthropicDefaults = {
     title: "claude-haiku-5-5",
     extract: "claude-haiku-5-5",
     listings: "claude-haiku-5-5",
+    ideaFinding: "claude-haiku-5-5",
     pdf: "claude-sonnet-5-5",
     chatImageCompatible: "claude-haiku-5-5",
   },

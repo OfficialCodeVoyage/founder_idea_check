@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import config from "@/chat.config";
 import { GATEWAY_MODEL_DEFAULTS } from "./ai/gateway-model-defaults";
+import {
+  featuresConfigObjectSchema,
+  featuresConfigSchema,
+} from "./config-schema";
 
 /**
  * These assert the SHAPE of the tuning surface, not particular models. A model
@@ -25,6 +29,15 @@ describe("workflow model knobs", () => {
     expect(config.ai.workflows.chat).not.toBe(config.ai.workflows.title);
     expect(config.ai.workflows.judge).not.toBe(config.ai.workflows.title);
     expect(config.ai.workflows.judge).not.toBe(config.ai.workflows.extract);
+  });
+});
+
+describe("market idea finding", () => {
+  it("is off unless the config turns it on: it spends the operator's money", () => {
+    expect(featuresConfigSchema.parse(undefined).ideaFinding).toBe(false);
+    expect(
+      featuresConfigObjectSchema.parse({ attachments: true }).ideaFinding
+    ).toBe(false);
   });
 });
 
@@ -66,6 +79,12 @@ describe("the model picker", () => {
   it("gives every gateway a fact-extractor knob", () => {
     for (const [gateway, defaults] of Object.entries(GATEWAY_MODEL_DEFAULTS)) {
       expect(defaults.workflows.extract, gateway).toBeDefined();
+    }
+  });
+
+  it("gives every gateway an idea-finding knob", () => {
+    for (const [gateway, defaults] of Object.entries(GATEWAY_MODEL_DEFAULTS)) {
+      expect(defaults.workflows.ideaFinding, gateway).toBeDefined();
     }
   });
 

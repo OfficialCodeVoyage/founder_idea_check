@@ -7,7 +7,7 @@ _Last updated: 2026-12-22 (`feat/idea-screens-261221`)_
 - Branch: `main`. IdeaGate (formerly Founder Idea Check) was released publicly on 2026-11-12. Every change now lands through a
   squash-merged pull request with a green `ci-success`.
 - In flight: market idea finding, `docs/specs/market-idea-finding.md`. All of it is built and **off**
-  (`features.ideaFinding`). On 2026-12-22 twelve test runs with real posts and the real model set its limits, its grouping
+  (`features.ideaFinding`). On 2026-12-22 thirteen test runs with real posts and the real model set its limits, its grouping
   rule and its cost (the spec, "What the first runs showed"). The model was asked through Claude Code, so the app itself
   has not made one real run yet: that needs an Anthropic key, and it comes before the switch.
 - The Reddit archive (Arctic Shift) answered HTTP 500 to every request on 2026-12-21 and 22. Without it a run works for

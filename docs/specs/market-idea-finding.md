@@ -97,10 +97,11 @@ step that fails ends the run with its name and a reason, and what part of a step
   also one call at a time, and given up after three failures in a row. Communities that were not reached are listed.
 - **Time:** plan 20 s, reading 150 s, each use of the embeddings 20 s, classify 45 s, synthesise 40 s: 295 s, and at most
   5 s more for each step whose call does not stop when told. A call that is stopped is charged at the most it can have cost.
-- **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 100 HN hits; 1,200
-  signals are kept, the newest of each source: each has up to half, and one may use what the other leaves, so that six
-  busy communities cannot push out Hacker News. Of the relevant ones the 300 closest to a pain query are classified, the
-  newest first only among equals. `leftOut` says how many were left out by either cap; ≤10 themes.
+- **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 100 HN hits, so
+  at most 2,800 signals, and all of them are compared with the queries: 2,808 texts took 2 s and 0.5¢. Of the relevant ones
+  the 300 closest to a pain query are classified, the newest first only among equals. 15 themes are written up, 40 posts
+  of each are shown, 10 candidates are listed. **Nothing is cut without a word:** `leftOut` counts the relevant signals
+  that were not classified, and `gaps` names posts with a problem that no write-up was shown and candidates over the ten.
 - **What can never be quoted is not read:** a bare headline or a signal without a thread is dropped before the embeddings
   (`verify-quote.ts::isQuotable`). Most HN stories are links and go here.
 - **One complaint once:** before anything is classified, `score.ts::uniqueSignals` keeps one signal for each url and one
@@ -108,9 +109,9 @@ step that fails ends the run with its name and a reason, and what part of a step
   title says where it was said). Text with no words is nobody's copy. One person's post in three communities is one
   signal; four posts whose text is "Title says it all." under four titles stay four.
 - **Relevance:** `text-embedding-3-small` via `lib/embeddings/provider.ts::getEmbeddingProvider`. A signal is kept when
-  `max(cosineSimilarity(signal, query_i)) >= RELEVANCE_MIN` (0.35, measured: see "What the first runs
-  showed"). Word overlap is not enough: of the first 10 HN comments for "hotel front desk software", 2 were on topic. A zero vector or one of
-  another length is not kept. With no `OPENAI_API_KEY` the provider is null: the run refuses before it spends anything
+  `max(cosineSimilarity(signal, query_i)) >= RELEVANCE_MIN` (0.35, measured: see "What the first runs showed"). Word
+  overlap is not enough: of the first 10 HN comments for "hotel front desk software", 2 were on topic. A zero vector or
+  one of another length is not kept. With no `OPENAI_API_KEY` the provider is null: the run refuses before it spends anything
   and names the variable.
 - **Classify:** batches of 25. Per signal: `speaker` (`works-in-market`|`customer`|`vendor`|`unclear`), `pain` (one
   sentence), `span` (verbatim) and `levels` (1–5 per rubric dimension shown, using the bands in
@@ -122,9 +123,10 @@ step that fails ends the run with its name and a reason, and what part of a step
   the order they arrive in changes nothing; equal themes keep that order. The sidecar's `pipeline/cluster.py` is lexical,
   so it is not reused.
 - **Synthesise:** one call for each theme of 3 or more signals; a smaller one can never have its three quotes. The model is
-  shown at most 20 of them (number, speaker, pain, span) and answers with up to 8 numbers, a statement (≤300 characters)
-  and a target user (≤120). It writes no quote: the words are the `span` that classify copied from that signal, so a quote
-  and the levels beside it come from the same reading. Fewer than 3 valid numbers mean "not one problem": that is an
+  shown at most 40 of them (number, speaker, pain, span) and answers with every problem that 3 or more share: for each up
+  to 8 numbers, a statement (≤300 characters) and a target user (≤120). No post counts for two problems, and one problem
+  that cannot be used does not lose the others. It writes no quote: the words are the `span` that classify copied from that signal, so a quote
+  and the levels beside it come from the same reading. Fewer than 3 valid numbers mean "not a shared problem": that is an
   answer and not a failed call, and it is read before the texts.
 - **Which quotes are kept:** at most 6 of the up to 8 that verified (`synthesise.ts::cutQuotes`). Every choice of them is
   put to `score.ts::rankCandidates`, so a problem is shown whenever some choice passes the rules for quotes, threads and
@@ -338,32 +340,35 @@ runs showed". Tokens in are counted with the app's own counter (o200k); Claude m
 | Plan | 1 | 0.25k / 0.3–0.6k | 0.02–0.03 |
 | Embed the signals, then the pains | 2 | about 75k | 0.15 |
 | Classify | 11–12 | 38–43k / 27–50k | 1.75–2.93 |
-| Synthesise | 8–10 | 4.7–8.5k / 4.3–7.4k | 0.27–0.45 |
+| Synthesise | 8–14 | 5.1–9.3k / 5.6–12.4k | 0.33–0.71 |
 
 About three quarters of what comes out is thinking, at `low` effort.
 
-**A full run is about 2.2–3.6¢, recorded as 3–4¢** (`CostAccumulator.settle` rounds up); where little is on topic, about 1¢. With `maxOutputTokens` 8,000 on
-each of the 23 calls it cannot pass about 11¢ (9.2 of output). Haiku 5.5 charges five times both rates for a prompt over
-100,000 tokens; the largest here is under 5,000. Keep the batches: all 1,200 signals in one prompt (156k) would cost 7.8¢
-for input alone. `deductCredits` records the spend after the run, failed or not. The balance is a meter: nothing is reserved or
-refused.
+**A full run is about 2.3–3.8¢, recorded as 3–4¢** (`CostAccumulator.settle` rounds up); where little is on topic, about
+1¢. Reddit's posts would add up to 0.4¢ of embeddings. With `maxOutputTokens` 8,000 on each of the 28 calls it cannot
+pass about 13¢ (11.2 of output). Haiku 5.5 charges five times both rates for a prompt over 100,000 tokens; the largest
+here is under 6,000. Keep the batches: 1,200 signals in one prompt (156k) would cost 7.8¢ for input alone.
+`deductCredits` records the spend after the run, failed or not. The balance is a meter: nothing is reserved or refused.
 
 ## What the first runs showed (2026-12-22)
-Twelve runs on six markets with live Hacker News posts, real embeddings and this code. `claude-haiku-5-5` at `low` effort
-was asked through Claude Code, with the app's prompts and schemas, because the app had no working Anthropic key. So the
-app's own call to Anthropic, its spend record and the screens have not been seen with a real run. Reddit's archive
-answered HTTP 500 throughout.
+Thirteen runs on six markets with live Hacker News posts and real embeddings, while the limits and the grouping were being
+set. `claude-haiku-5-5` at `low` effort was asked through Claude Code, with the app's prompts and schemas, because the app
+had no working Anthropic key. So the app's own call to Anthropic, its spend record and the screens have not been seen with
+a real run. Reddit's archive answered HTTP 500 throughout.
 
 - **Relevance:** of 1,223 posts read, a problem was named by 23% or more in every band from 0.35 up, by 7% from 0.3 to
   0.35 and by 1% from 0.25 to 0.3. 0.35 stays.
-- **Themes:** at 0.75 not one theme of three pains formed. The first rule, joining a post to the first one of a theme, gave the same problem
-  up to three times. Average linkage gave none twice. On the same posts of three markets, 0.4 and 0.45 gave 13 problems,
-  0.5 gave 9 and 0.55 gave 8. At 0.4 one theme took in 51 of 108 pains.
+- **Themes:** at 0.75 not one theme of three pains formed. The first rule, joining a post to the first one of a theme,
+  gave the same problem up to three times. Average linkage gave none twice. On the same posts of three markets, with one
+  problem for each theme, 0.4 and 0.45 gave 13 problems, 0.5 gave 9 and 0.55 gave 8. At 0.4 one theme took in 51 of 108
+  pains. With every shared problem of a theme written up, 0.45 gave 15; two of them, both on flaky tests, are close.
 - **Hits per search:** 100 instead of 25 brought 236 relevant posts instead of 80 for DevOps teams, for 0.1¢ more.
-- **Quotes:** 102 were read against their posts (some came up in more than one run). All are there word for word and none had lost a "not". A few support
-  their problem only loosely.
-- **Limits:** the longest of 232 classify and synthesise answers had 6,615 tokens (8,000 allowed), the slowest took 27 s
-  (45 s allowed).
+- **Quotes:** 155 were read against their posts (some came up in more than one run). All are there word for word and
+  none had lost a "not". Some support their problem only loosely. Of 192 posts in a theme 27
+  could not be quoted: 12 whose whole sentence is over 300 characters, 10 in a post that was cut at 500 characters, 4
+  with an address and 1 that was not word for word.
+- **Limits:** the longest of 267 classify and synthesise answers had 6,615 tokens (8,000 allowed). The slowest classify
+  call took 27 s (45 s allowed), the slowest write-up 14 s (40 s allowed).
 - **Hacker News alone does not serve a market outside software.** Hotels gave 7 to 17 problems and dental clinics 25,
   nearly all told by guests and patients; none became a candidate, and the run says so. Those markets need the archive.
 

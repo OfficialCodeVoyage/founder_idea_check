@@ -18,6 +18,7 @@ import { synthesiseThemes } from "./synthesise";
 import {
   type IdeaFindingPlan,
   type IdeaFindingResult,
+  MAX_CANDIDATES,
   MIN_CANDIDATE_QUOTES,
   type ProblemCandidate,
   type QuotedSignal,
@@ -40,10 +41,10 @@ import { isQuotable, type RunSignal } from "./verify-quote";
  * comes from what was fetched, never from a model's answer.
  */
 
-/** The newest of each source (`capBySource`). How many were not kept is reported. */
-const MAX_SIGNALS = 1200;
-/** The closest to a pain query. */
+/** The closest to a pain query. How many were not read is reported (`leftOut`). */
 const MAX_CLASSIFIED = 300;
+/** One model call each. The most in twelve real runs was 14. */
+const MAX_THEMES = 15;
 /**
  * With fewer posts read than this, finding nothing says nothing about the market.
  * In a market that Hacker News covers, about a third of what is read names a
@@ -184,25 +185,6 @@ function newestFirst(a: RunSignal, b: RunSignal): number {
   );
 }
 
-/**
- * PURE. At most `max` signals, in the order given: each of the two sources up to
- * half, and one of them what the other leaves free. Without this, six busy
- * subreddits would push out every Hacker News item for being newer.
- */
-function capBySource(signals: readonly RunSignal[], max: number): RunSignal[] {
-  const found = new Map<string, number>();
-  for (const { signal } of signals) {
-    found.set(signal.sourceId, (found.get(signal.sourceId) ?? 0) + 1);
-  }
-  const taken = new Map<string, number>();
-  return signals.filter(({ signal: { sourceId } }) => {
-    const others = signals.length - (found.get(sourceId) ?? 0);
-    const count = taken.get(sourceId) ?? 0;
-    taken.set(sourceId, count + 1);
-    return count < Math.max(max / 2, max - others);
-  });
-}
-
 /** PURE. What a signal is compared by: its author's words, not its thread's. */
 function wordsOf({ signal, kind }: RunSignal): string {
   return kind === "comment"
@@ -260,6 +242,7 @@ function explainNone({
   read,
   pains,
   lost,
+  uncompared,
   unusable,
 }: {
   /** Posts that could be quoted. */
@@ -270,6 +253,8 @@ function explainNone({
   pains: number;
   /** Problems the model could not write up. */
   lost: number;
+  /** Posts with a problem that no write-up was shown. */
+  uncompared: number;
   /** Posts said to have a problem, in an answer that could not be used. */
   unusable: number;
 }): string {
@@ -287,6 +272,9 @@ function explainNone({
   }
   if (lost > 0) {
     return `Problems were found in the ${countPosts(read)} that were read, but none could be written up. ${notAFinding}`;
+  }
+  if (uncompared > 0) {
+    return `The AI saw a problem in ${pains} of the ${countPosts(read)} that were read, but did not compare ${uncompared} of them with the others. ${notAFinding}`;
   }
   if (unusable > 0) {
     const seen = `The AI saw a problem in ${pains + unusable} of the ${countPosts(read)} that were read`;
@@ -311,13 +299,18 @@ function describeGaps({
   unusable,
   asked,
   lost,
-  themes,
+  notShown,
+  problems,
+  uncompared,
 }: {
   unread: number;
   unusable: number;
   asked: number;
   lost: number;
-  themes: number;
+  /** Problems that passed the checks and did not fit on the list. */
+  notShown: number;
+  problems: number;
+  uncompared: number;
 }): string[] {
   const gaps: string[] = [];
   if (unread > 0) {
@@ -330,9 +323,19 @@ function describeGaps({
       `The AI saw a problem in ${countPosts(unusable)}, but its answer on ${unusable === 1 ? "it" : "them"} could not be used, so a problem may be missing.`
     );
   }
+  if (uncompared > 0) {
+    gaps.push(
+      `The AI saw a problem in ${countPosts(uncompared)} more than it could compare, so a problem may be missing.`
+    );
+  }
   if (lost > 0) {
     gaps.push(
-      `The AI could not write up ${lost} of the ${themes} problems it found, so they are missing here.`
+      `The AI could not write up ${lost} of the ${problems} problems it found, so they are missing here.`
+    );
+  }
+  if (notShown > 0) {
+    gaps.push(
+      `${notShown} more ${notShown === 1 ? "problem" : "problems"} passed the checks with a lower score, and the list holds ${MAX_CANDIDATES}.`
     );
   }
   return gaps;
@@ -430,14 +433,18 @@ async function keepRelevant(
   );
 }
 
-/** Problems that enough posts share for a candidate, the largest first. */
+/** Themes with enough posts for a candidate, the largest first. */
 async function findThemes(
   steps: Steps,
   pains: readonly PainPoint[]
-): Promise<PainPoint[][]> {
+): Promise<{
+  themes: PainPoint[][];
+  /** Posts in the themes over `MAX_THEMES`. */
+  unread: number;
+}> {
   steps.start("cluster");
   if (pains.length < MIN_CANDIDATE_QUOTES) {
-    return [];
+    return { themes: [], unread: 0 };
   }
   const vectors = await embedWithin(
     steps,
@@ -449,11 +456,14 @@ async function findThemes(
       point,
       vector: vectors[index],
     }))
-  );
-  // A smaller theme can never have its three quotes, so no call is spent on it.
-  return themes
+  )
+    // A smaller theme can never have its three quotes, so no call is spent on it.
     .filter((theme) => theme.length >= MIN_CANDIDATE_QUOTES)
     .map((theme) => theme.map(({ point }) => point));
+  return {
+    themes: themes.slice(0, MAX_THEMES),
+    unread: themes.slice(MAX_THEMES).flat().length,
+  };
 }
 
 /** The steps in order. Throws what a step throws. */
@@ -467,16 +477,17 @@ async function runSteps(
   const plan = await makePlan(steps);
   const reading = await fetchPosts(steps, plan);
 
-  // Newest first, so that of two copies the newest stays and the caps cut the
-  // oldest. What can never be quoted goes before that, or it could be the copy
-  // that stays.
+  // Newest first, so that of two copies the newest stays, and of equally close
+  // posts the newest is read. What can never be quoted goes before that, or it
+  // could be the copy that stays.
   const found = uniqueSignals(
     reading.signals.filter(isQuotable).toSorted(newestFirst)
   );
-  const signals = capBySource(found, MAX_SIGNALS);
+  // All of them, whatever their date: comparing one costs almost nothing, and only
+  // that tells whether an older post is worth more than a newer one.
   const relevant = await keepRelevant(steps, {
     queries: plan.painQueries,
-    signals,
+    signals: found,
   });
   const toRead = relevant.slice(0, MAX_CLASSIFIED);
 
@@ -491,8 +502,12 @@ async function runSteps(
     { market, rubric, signals: toRead }
   );
 
-  const themes = await findThemes(steps, pains);
-  const { proposed, lost } = await synthesiseThemes(
+  const { themes, unread: inOtherThemes } = await findThemes(steps, pains);
+  const {
+    proposed,
+    lost,
+    unread: overThePrompt,
+  } = await synthesiseThemes(
     {
       ask: (request) =>
         limited({ graceMs, limitMs: limits.synthesiseMs }, (abortSignal) =>
@@ -506,8 +521,9 @@ async function runSteps(
   );
 
   start("rank");
-  const { candidates, thinReason } = rankCandidates(proposed);
+  const { candidates, thinReason, notShown } = rankCandidates(proposed);
   const read = toRead.length - unread;
+  const uncompared = inOtherThemes + overThePrompt;
   return {
     ok: true,
     candidates,
@@ -518,14 +534,15 @@ async function runSteps(
         ...describeGaps({
           asked: toRead.length,
           lost,
-          themes: themes.length,
+          notShown,
+          problems: proposed.length + lost,
+          uncompared,
           unread,
           unusable,
         }),
       ],
       lanes: reading.lanes,
-      leftOut:
-        found.length - signals.length + (relevant.length - toRead.length),
+      leftOut: relevant.length - toRead.length,
       plan,
       quotedSignals: toQuotedSignals(candidates, toRead),
       thinReason:
@@ -537,6 +554,7 @@ async function runSteps(
               pains: pains.length,
               read,
               relevant: relevant.length,
+              uncompared,
               unusable,
             }),
     },

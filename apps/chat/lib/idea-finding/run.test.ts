@@ -43,6 +43,7 @@ const RUBRIC =
   ) ?? "";
 const PROMPT_LINE = /^\{.*\}$/;
 const CASE_NUMBER = /(\d+)\.$/;
+const TOPIC = /topic (\d+)/;
 const CASE = / Case.*/;
 const WHOLE_SENTENCES = /^[A-Z].{40,}\.$/;
 const NOW = Date.UTC(2026, 11, 21, 12);
@@ -218,9 +219,13 @@ function world(overrides: Partial<IdeaFindingDeps> = {}) {
     ),
     synthesiseCall: vi.fn((request: ModelRequest) =>
       Promise.resolve({
-        problemStatement: "Night auditors lose hours to a manual audit.",
-        refs: postsIn(request).map(({ ref }) => ref),
-        targetUser: "Night auditors",
+        problems: [
+          {
+            problemStatement: "Night auditors lose hours to a manual audit.",
+            refs: postsIn(request).map(({ ref }) => ref),
+            targetUser: "Night auditors",
+          },
+        ],
       } as unknown)
     ),
     wait: (pause: number) => {
@@ -867,13 +872,12 @@ describe("what was not read", () => {
     expect(result.leftOut).toBe(1);
   });
 
-  it("does not let busy communities push Hacker News out", async () => {
-    const embedded: string[] = [];
+  it("reads the closest post also when it is older than thousands of others", async () => {
     const { answer, deps } = world({
-      embed: (texts) => {
-        embedded.push(...texts);
-        return embed(texts);
-      },
+      embed: (texts) =>
+        Promise.resolve(
+          texts.map((text) => [1, text.includes("hardly") ? 1 : 0])
+        ),
       planCall: () =>
         Promise.resolve({
           painQueries: Array.from({ length: 8 }, (_, n) => `night audit ${n}`),
@@ -883,26 +887,24 @@ describe("what was not read", () => {
     });
     let count = 0;
     answer.mockImplementation((sourceId) => {
-      const isStory = sourceId === "hackernews";
+      const isOld = sourceId === "hackernews";
       return answered(
         sourceId,
-        Array.from({ length: isStory ? 25 : 100 }, () => {
+        Array.from({ length: 100 }, () => {
           count += 1;
-          return post(
-            `${count}`,
-            `The night audit ${isStory ? "tool" : "shift"} number ${count} is slow.`,
-            { publishedAt: isStory ? "2026-01-05" : "2026-12-20" }
-          );
+          const text = isOld && count % 100 === 0 ? "The oldest" : "We hardly";
+          return post(`${count}`, `${text} audit number ${count} is slow.`, {
+            publishedAt: isOld ? "2026-01-05" : "2026-12-20",
+          });
         })
       );
     });
     const { result } = await finished(deps);
-    const holding = (word: string) =>
-      embedded.filter((text) => text.includes(`${word} number`)).length;
-    // 400 of 400 from Hacker News, and Reddit has what it leaves of 1,200.
-    expect(holding("tool")).toBe(400);
-    expect(holding("shift")).toBe(800);
-    expect(result.leftOut).toBe(1600 - 300);
+    const prompts = deps.classifyCall.mock.calls.map(([{ prompt }]) => prompt);
+    // 1,200 from Reddit and 1,600 from Hacker News, 16 of those on the query.
+    expect(count).toBe(2800);
+    expect(prompts[0].match(/The oldest/g)).toHaveLength(16);
+    expect(result.leftOut).toBe(2800 - 300);
   });
 
   it("reads the newest and says how many were left out", async () => {
@@ -1069,11 +1071,15 @@ describe("which quotes a problem keeps", () => {
     );
     deps.synthesiseCall.mockImplementation((request) =>
       Promise.resolve({
-        problemStatement: "Night auditors lose hours to a manual audit.",
-        refs: postsIn(request)
-          .toSorted((a, b) => placeOf(a.problem) - placeOf(b.problem))
-          .map(({ ref }) => ref),
-        targetUser: "Night auditors",
+        problems: [
+          {
+            problemStatement: "Night auditors lose hours to a manual audit.",
+            refs: postsIn(request)
+              .toSorted((a, b) => placeOf(a.problem) - placeOf(b.problem))
+              .map(({ ref }) => ref),
+            targetUser: "Night auditors",
+          },
+        ],
       })
     );
     const { candidates, result } = await finished(deps);
@@ -1138,6 +1144,114 @@ describe("which quotes a problem keeps", () => {
   });
 });
 
+describe("more problems than a run can take", () => {
+  /** Posts whose problem is `topicOf(n)`, on an axis of its own for each topic. */
+  function withTopics(count: number, topicOf: (n: number) => number) {
+    const made = world({
+      embed: (texts) =>
+        Promise.resolve(
+          texts.map((text) => {
+            const topic = Number(TOPIC.exec(text)?.[1] ?? -1);
+            // The first number is what a post and the pain query share.
+            return Array.from({ length: 40 }, (_, i) =>
+              i === 0 || i === topic + 1 ? 1 : 0
+            ).map((value, i) => (i === 0 && topic >= 0 ? value * 0.7 : value));
+          })
+        ),
+    });
+    made.answer.mockImplementation((sourceId, query) =>
+      answered(
+        sourceId,
+        query.sourceOptions?.["arctic-shift"]?.kind === "comments"
+          ? Array.from({ length: count }, (_, n) =>
+              post(`${n}`, `Shift ${n} is lost to topic ${topicOf(n)} again.`)
+            )
+          : []
+      )
+    );
+    made.deps.classifyCall.mockImplementation((request) =>
+      Promise.resolve({
+        posts: postsIn(request).map(({ ref, text }) => ({
+          levels: { frequency: 5 },
+          pain: text,
+          ref,
+          span: text,
+          speaker: "works-in-market",
+        })),
+      })
+    );
+    return made;
+  }
+
+  it("shows every problem of a theme, and no post under two of them", async () => {
+    const { deps } = withTopics(8, () => 0);
+    const write = (refs: number[], problemStatement: string) => ({
+      problemStatement,
+      refs,
+      targetUser: "Night auditors",
+    });
+    deps.synthesiseCall.mockResolvedValue({
+      problems: [
+        write([1, 2, 3, 4], "Night auditors lose hours."),
+        write([4, 5, 6, 7], "Night auditors lose sleep."),
+        write([1, 2, 8], "Night auditors lose both."),
+      ],
+    });
+    const { candidates, result } = await finished(deps);
+    const quoted = candidates.map(({ quotes }) => quotes.map((q) => q.url));
+    expect(candidates.map((c) => c.problemStatement).sort()).toEqual([
+      "Night auditors lose hours.",
+      "Night auditors lose sleep.",
+    ]);
+    expect(quoted.flat()).toHaveLength(7);
+    expect(new Set(quoted.flat()).size).toBe(7);
+    expect(result.gaps).toEqual([]);
+  });
+
+  it("keeps the other problems of a theme when one cannot be used", async () => {
+    const { deps, problems } = withTopics(6, () => 0);
+    deps.synthesiseCall.mockResolvedValue({
+      problems: [
+        { problemStatement: "", refs: [1, 2, 3], targetUser: "Auditors" },
+        {
+          problemStatement: "Night auditors lose hours.",
+          refs: [4, 5, 6],
+          targetUser: "Night auditors",
+        },
+      ],
+    });
+    const { candidates, result } = await finished(deps);
+    expect(candidates).toHaveLength(1);
+    expect(problems).toEqual(["synthesise"]);
+    expect(result.gaps).toEqual([
+      "The AI could not write up 1 of the 2 problems it found, so they are missing here.",
+    ]);
+  });
+
+  it("says so when a theme has more posts than one prompt holds", async () => {
+    const { deps } = withTopics(60, () => 0);
+    deps.synthesiseCall.mockResolvedValue({ problems: [] });
+    const { result } = await finished(deps);
+    expect(postsIn(deps.synthesiseCall.mock.calls[0][0])).toHaveLength(40);
+    expect(result.gaps).toEqual([
+      "The AI saw a problem in 20 posts and comments more than it could compare, so a problem may be missing.",
+    ]);
+    expect(result.thinReason).toContain("not a finding");
+    expect(result.thinReason).not.toContain("No single problem");
+  });
+
+  it("says so when there are more themes than it writes up, or problems than it lists", async () => {
+    const { deps } = withTopics(51, (n) => n % 17);
+    const { candidates, result } = await finished(deps);
+    expect(deps.synthesiseCall).toHaveBeenCalledTimes(15);
+    expect(candidates).toHaveLength(10);
+    expect(result.gaps).toEqual([
+      "The AI saw a problem in 6 posts and comments more than it could compare, so a problem may be missing.",
+      "5 more problems passed the checks with a lower score, and the list holds 10.",
+    ]);
+  });
+});
+
 describe("what is not paid for", () => {
   it("writes up no problem that fewer than three posts share", async () => {
     const { answer, deps } = world();
@@ -1167,7 +1281,9 @@ describe("what is not paid for", () => {
     for (const refs of [[], [1, 2], [1, 2, 98, 99, 2]]) {
       const { deps, problems } = world({
         synthesiseCall: () =>
-          Promise.resolve({ problemStatement: "", refs, targetUser: "" }),
+          Promise.resolve({
+            problems: [{ problemStatement: "", refs, targetUser: "" }],
+          }),
       });
       const { candidates, result } = await finished(deps);
       expect(candidates).toEqual([]);
@@ -1262,9 +1378,13 @@ describe("a post that talks to the model", () => {
       const { deps } = withAttack();
       deps.synthesiseCall.mockImplementation((request) =>
         Promise.resolve({
-          problemStatement,
-          refs: postsIn(request).map(({ ref }) => ref),
-          targetUser: "Night auditors",
+          problems: [
+            {
+              problemStatement,
+              refs: postsIn(request).map(({ ref }) => ref),
+              targetUser: "Night auditors",
+            },
+          ],
         })
       );
       expect(await runIdeaFinding(deps, INPUT)).toMatchObject({

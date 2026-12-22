@@ -200,8 +200,8 @@ export const IdeaFindingResultSchema = z.object({
   /** Only what a candidate quotes. Everything else that was read is not kept. */
   quotedSignals: z.array(QuotedSignalSchema),
   /**
-   * Items that were fetched and not read, because a run reads only so many: the
-   * newest of each source, and of those the closest to what was searched for.
+   * Items close to what was searched for that were not read, because a run reads
+   * only so many: the closest.
    */
   leftOut: z.number().int().nonnegative(),
   /**

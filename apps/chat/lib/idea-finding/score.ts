@@ -237,11 +237,12 @@ function explainThin(
 /**
  * PURE. The candidates a run shows: those with three quotes, two threads and two
  * quotes from people who work in the market, the highest score first, then more
- * threads, more communities and the newer quote; ten at most. `thinReason` is
- * set when fewer than five are left.
+ * threads, more communities and the newer quote; ten at most, and `notShown` is how
+ * many more there were. `thinReason` is set when fewer than five are left.
  */
 export function rankCandidates(proposed: readonly ProposedCandidate[]): {
   candidates: ProblemCandidate[];
+  notShown: number;
   thinReason: string | null;
 } {
   const passed: Omit<ProblemCandidate, "rank">[] = [];
@@ -266,6 +267,7 @@ export function rankCandidates(proposed: readonly ProposedCandidate[]): {
     candidates: inOrder
       .slice(0, MAX_CANDIDATES)
       .map((candidate, index) => ({ ...candidate, rank: index + 1 })),
+    notShown: Math.max(0, passed.length - MAX_CANDIDATES),
     thinReason: explainThin(passed.length, dropped),
   };
 }

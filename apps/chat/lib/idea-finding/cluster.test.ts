@@ -50,7 +50,7 @@ describe("clusterThemes", () => {
     }
   });
 
-  it("returns the ten largest themes, the largest first", () => {
+  it("returns every theme, the largest first", () => {
     // Eleven directions unlike each other. The last has the most pains.
     const axis = (index: number, key: string): Pain => ({
       key,
@@ -64,13 +64,13 @@ describe("clusterThemes", () => {
     ];
     const themes = keys(clusterThemes(pains));
 
-    expect(themes).toHaveLength(10);
+    expect(themes).toHaveLength(11);
     expect(themes.slice(0, 3)).toEqual([
       ["a20", "b1", "b2"],
       ["a13", "b3"],
       ["a10"],
     ]);
-    // Of the equal ones, the last in key order is the one left out.
-    expect(themes.flat()).not.toContain("a19");
+    // Equal ones in key order.
+    expect(themes.at(-1)).toEqual(["a19"]);
   });
 });

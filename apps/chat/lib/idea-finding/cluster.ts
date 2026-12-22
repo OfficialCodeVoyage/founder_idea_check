@@ -2,13 +2,12 @@ import { cosineSimilarity } from "@/lib/embeddings/text";
 
 /**
  * How alike two themes' pain sentences must be, on average, to become one theme.
- * Measured on 2026-12-22 by replaying the same posts of three markets: at 0.45 and
- * at 0.4 they gave 13 problems in all, at 0.5 nine and at 0.55 eight. Below 0.45
- * one theme can take in half of what was said. A theme may hold more than one
- * problem: `./synthesise.ts` picks the posts that share one.
+ * Measured on 2026-12-22 by replaying the same posts of three markets, with one
+ * problem for each theme: 0.45 and 0.4 gave 13 in all, 0.5 nine and 0.55 eight.
+ * Below 0.45 one theme can take in half of what was said. A theme may hold more
+ * than one problem: `./synthesise.ts` tells them apart.
  */
 const THEME_MIN = 0.45;
-const MAX_THEMES = 10;
 
 /** The two themes that are most alike on average, or null when none are enough. */
 function closestThemes(
@@ -38,8 +37,8 @@ function closestThemes(
  * problem three times, since what joined depended on which item came first.
  *
  * Items are taken in the order of their keys (a signal's url), so the order the
- * caller got them in changes nothing. Returns the largest themes first, equal
- * ones in the order of their first keys, and at most `MAX_THEMES`.
+ * caller got them in changes nothing. Returns every theme, the largest first and
+ * equal ones in the order of their first keys.
  */
 export function clusterThemes<T extends { key: string; vector: number[] }>(
   items: readonly T[]
@@ -72,7 +71,6 @@ export function clusterThemes<T extends { key: string; vector: number[] }>(
   // Stable, so equal themes stay in the order of their first items.
   return [...themes.values()]
     .toSorted((a, b) => b.length - a.length)
-    .slice(0, MAX_THEMES)
     .map((members) =>
       members.toSorted((a, b) => a - b).map((index) => inKeyOrder[index])
     );

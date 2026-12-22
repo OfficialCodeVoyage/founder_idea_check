@@ -20,7 +20,7 @@ import { SynthesiseOutputSchema } from "./synthesise";
 
 /**
  * A ceiling, not a target: a full batch where every post names a problem is about
- * 2,500 tokens. It is also what bounds a run's cost: 23 calls at most.
+ * 2,500 tokens. It is also what bounds a run's cost: 28 calls at most.
  */
 const MAX_OUTPUT_TOKENS = 8000;
 
@@ -89,7 +89,7 @@ export function createIdeaFindingModelCalls({
 }
 
 /**
- * Texts per request. OpenAI takes at most 300,000 tokens in one, and 1,200 posts
+ * Texts per request. OpenAI takes at most 300,000 tokens in one, and 2,800 posts
  * in a language that costs a token a character are more than that.
  */
 const TEXTS_PER_REQUEST = 300;

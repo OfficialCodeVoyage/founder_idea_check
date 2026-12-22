@@ -368,10 +368,10 @@ In `sources/arctic_shift.py::ArcticShiftSource.fetch` a client-side timeout is a
 `sources/arctic_shift.py::parse_posts` without `recent` keeps "[removed]" as a snippet and "[deleted by user]" or "[ Removed by Reddit ]" as a title, so deep research can cite a removed post. The keyword-free reads drop them (`::_is_placeholder`); the search was left alone so that a request without the new options answers as before.
 **Clearing condition:** the search applies the same rule, with a case for it.
 
-### SWEEP-F61 — Quoted lines are read as the author's own in post and story text
+### SWEEP-F61 — Quoted lines are read as the author's own by the reads without the new options
 **Raised:** 2026-12-21, `feat/idea-sidecar-261221`, review of the sidecar reads. **Status:** OPEN (low)
-`sources/arctic_shift.py::parse_posts` without `recent`, and `sources/hackernews.py::parse_hits` (the story search, with or without `tags: "story"`), keep lines starting with ">". Comments and recent posts cut them (`text/quoting.py::without_quotes`). Market idea finding will read HN stories with `tags: "story"`, so a quote check there can pass on somebody else's words.
-**Clearing condition:** story text read with `tags: "story"` goes through `without_quotes` before the engine quotes it (market idea finding, PR 5), and the two searches are decided.
+`sources/arctic_shift.py::parse_posts` without `recent` (the keyword search) and `sources/hackernews.py::parse_hits` without `tags` (the story search) keep lines starting with ">". Comments, recent posts and stories read with `tags: "story"` cut them (`text/quoting.py::without_quotes`). The story search without `tags` also decodes entities before it strips tags (`_strip_html`), so a typed "<" can cut words out of a story's text.
+**Clearing condition:** the two searches are decided.
 
 <!-- Entry shape:
 ### SWEEP-F1 — <one-line title>

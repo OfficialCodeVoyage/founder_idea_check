@@ -2219,6 +2219,19 @@ class TestQuotedLines:
         items, _ = _hn_fetch(monkeypatch, {"tags": "comment"}, {"hits": [hit]})
         assert items == []
 
+    def test_a_story_read_by_its_tag_keeps_only_its_own_words(self, monkeypatch):
+        markup = (
+            "Rooms &lt; $80 sell out here.<p>"
+            "<i>&gt; The night audit takes me three hours.</i>"
+        )
+        hit = {"objectID": "900", "title": "Hotel night audit", "points": 9, "story_text": markup}
+        tagged, _ = _hn_fetch(monkeypatch, {"tags": "story"}, {"hits": [hit]})
+        untagged, _ = _hn_fetch(monkeypatch, {}, {"hits": [hit]})
+
+        own = "Rooms < $80 sell out here."
+        assert [(item.body, item.snippet) for item in tagged] == [(own, own)]
+        assert "three hours" in untagged[0].body
+
     def test_a_reddit_comment_keeps_only_its_own_words(self, monkeypatch):
         rows = [
             _comment_row(

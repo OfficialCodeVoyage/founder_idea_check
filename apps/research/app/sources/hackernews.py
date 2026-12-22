@@ -104,7 +104,7 @@ def _strip_html(text: str) -> str:
 
 
 def _comment_text(markup: str) -> str:
-    """PURE. A `comment_text` as the words its author wrote.
+    """PURE. A `comment_text`, or a story's text, as the words its author wrote.
 
     Tags come off BEFORE entities are decoded, the opposite of `_strip_html`: a
     "<" the author typed arrives as `&lt;`, and decoding it first would make it
@@ -606,7 +606,9 @@ def parse_hits(
 ) -> list[SourceItem]:
     """PURE. Turns an Algolia response of STORIES into SourceItems.
 
-    `threaded` names each story as its own thread.
+    `threaded` is the `tags: "story"` read: each story is named as its own thread,
+    and its text keeps only its author's own words, since a quote is checked
+    against it.
     """
     hits = _hits(payload)
     prepared = PreparedQuery(query)
@@ -623,7 +625,11 @@ def parse_hits(
             continue
 
         title = _HN_PREFIXES.sub("", str(hit.get("title") or "")).strip()
-        body = _strip_html(str(hit.get("story_text") or ""))
+        markup = str(hit.get("story_text") or "")
+        # `_comment_text` and not `_strip_html` for the words that are quoted: a
+        # typed "<" decoded first reads as a tag that runs on over the ">" of a
+        # quoted line, and the quoted words then pass for the author's.
+        body = without_quotes(_comment_text(markup)) if threaded else _strip_html(markup)
         created = str(hit.get("created_at") or "")[:10] or None
 
         # A HIT WHOSE TITLE HAS NO REAL WORD OF THE QUERY IS NOT ON TOPIC, whatever

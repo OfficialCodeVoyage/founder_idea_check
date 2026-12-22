@@ -59,15 +59,14 @@ One awaited server action runs all of it, as for listings: no stages, lease or p
   - `hackernews` `{tags: "comment"}`: searches the comment text, takes `story_title` as title, and skips
     `matches_a_content_word` and the points floor (a comment has no points, so today's floor would drop every one).
   - `hackernews` `{tags: "story"}`: today's story search and rules. The engine sends it instead of no option, so that
-    a story names its thread and counts as one with the comments under it.
+    a story names its thread and counts as one with the comments under it, and its text comes without quoted lines.
   - those reads send a new optional `thread_id` (Reddit `link_id`, for a post its own id in the same `t3_` form; HN
     `story_id`; `DemandSignal.threadId`), and a request without these options sends none. An HN comment's link does not
     name its thread, so without it two comments in one thread would pass the two-thread rule.
   - near-duplicates of different threads or people are merged only when their words are the same, so that two people with
     one complaint are not counted once.
-  - quoted lines (starting with ">") are cut from comments and recent posts, so a quoted complaint is not the quoter's.
-    Reddit's removal notices are not words either. HN story text read with `tags: "story"` still carries its quoted
-    lines.
+  - quoted lines (starting with ">") are cut from comments, recent posts and HN story text read with `tags: "story"`,
+    so a quoted complaint is not the quoter's. Reddit's removal notices are not words either.
 - **Pace:** the archive is asked one call at a time, the engine waits out the lane's cool-down (20–60 s; a failed read
   says how long in `retry_after_seconds`) and stops
   asking after 150 s; communities it did not reach are listed. The whole run ends within about five minutes.

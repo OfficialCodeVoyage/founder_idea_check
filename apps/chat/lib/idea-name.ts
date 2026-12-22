@@ -8,7 +8,8 @@ const LEADING_FILLER =
 const TRAILING_PUNCTUATION = /[\s.,;:!?-]+$/;
 
 /**
- * A short project name for an idea, from the founder's own first words. The
+ * A short project name for an idea: from the founder's own first words, or from
+ * the problem statement they picked (`lib/db/idea-finding-queries.ts`). The
  * founder can rename the project later, so this only has to be recognisable
  * in the sidebar, never right. Never empty: `project.create` requires a name.
  */

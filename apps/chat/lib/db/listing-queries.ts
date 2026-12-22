@@ -6,6 +6,7 @@ import {
 } from "@/lib/listings/types";
 import { db } from "./client";
 import { listingScan } from "./schema";
+import { toStorableJson } from "./storable-json";
 
 /**
  * Persistence for scans of the marketplaces of businesses for sale.
@@ -29,22 +30,6 @@ export class UnreadableListingScanError extends Error {
     this.name = "UnreadableListingScanError";
     this.scanId = scanId;
   }
-}
-
-/**
- * Postgres jsonb refuses two things a JavaScript string can hold: half of a
- * surrogate pair (an emoji cut in two when a text is shortened) and the NUL
- * character. Listing text is written by strangers, and one such character
- * anywhere would fail the whole insert and lose the scan.
- */
-function toStorableJson(result: ListingScanResult): unknown {
-  return JSON.parse(
-    JSON.stringify(result, (_key, value: unknown) =>
-      typeof value === "string"
-        ? value.toWellFormed().replaceAll("\u0000", "")
-        : value
-    )
-  );
 }
 
 /**

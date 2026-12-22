@@ -6,6 +6,7 @@ import { resolveOpeningModelId } from "@/lib/ai/chat-seed-model";
 import type { ChatMessage } from "@/lib/ai/types";
 import { config } from "@/lib/config";
 import { buildDraftChatSubmission } from "@/lib/draft-chat-submission";
+import { deriveIdeaName } from "@/lib/idea-name";
 import {
   addPendingAssistantMessages,
   createParallelRequestBody,
@@ -16,7 +17,6 @@ import { useAddMessageToTree } from "@/lib/stores/hooks-threads";
 import { useStableChatInput } from "@/providers/chat-input-provider";
 import { useChatModels } from "@/providers/chat-models-provider";
 import { useTRPC } from "@/trpc/react";
-import { deriveIdeaName } from "./idea-name";
 
 /**
  * START AN IDEA TEST FROM THE HOME SCREEN: create a project for the idea, then

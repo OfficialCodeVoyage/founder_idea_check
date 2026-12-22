@@ -88,6 +88,10 @@ class SourceTimeout(SourceUnavailable):
     that hangs, which should be left alone for a while, from one that refused.
     """
 
+    #: The seconds it was given, when a lane wants to tell a host that hangs from a
+    #: request that got only what was left of the lane's own time.
+    allowed: float | None = None
+
 
 class SourceDisabled(SourceError):
     """The deployment's gate refused this source.

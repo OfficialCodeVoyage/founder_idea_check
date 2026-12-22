@@ -365,6 +365,11 @@ _FIELDS = (
     "subreddit",
 )
 
+#: `distinguished` says that a moderator or Reddit speaks as such, AutoModerator's
+#: replies included. The keyword search does not ask for it, so its request stays as
+#: it was.
+_RECENT_POST_FIELDS = (*_FIELDS, "distinguished")
+
 #: The same rule for comments: every field read, and no `author`. `link_id` is
 #: the post a comment sits under.
 _COMMENT_FIELDS = (
@@ -374,6 +379,7 @@ _COMMENT_FIELDS = (
     "created_utc",
     "subreddit",
     "link_id",
+    "distinguished",
 )
 
 #: The archive reports a timeout of its own keyword search either as HTTP 422 or as
@@ -494,9 +500,13 @@ def _rows(payload: Any, url: str) -> list:
 
 
 #: What stands where words were taken down, with spaces and case removed:
-#: "[removed]", "[deleted]", "[deleted by user]" and "[ Removed by Reddit ]" with
-#: its longer forms ("... in response to a copyright notice.").
-_PLACEHOLDER = re.compile(r"\[(?:removed|deleted|deletedbyuser|removedbyreddit[^\]]*)\]")
+#: "[removed]", "[deleted]", "[deleted by user]", "[ Removed by moderator ]" and
+#: "[ Removed by Reddit ]" with its longer forms ("... in response to a copyright
+#: notice."), which can hold a markdown link and so brackets of their own.
+_PLACEHOLDER = re.compile(
+    r"\[(?:removed|deleted|deletedbyuser|removedbymoderators?"
+    r"|removedbyreddit(?:[^\[\]]|\[[^\]]*\])*)\]"
+)
 
 
 def _is_placeholder(text: str) -> bool:
@@ -504,11 +514,27 @@ def _is_placeholder(text: str) -> bool:
     return _PLACEHOLDER.fullmatch("".join(text.split()).lower()) is not None
 
 
+#: "u/name", "/u/name" and "reddit.com/user/name". No author is ever kept, and a
+#: greeting ("Hello u/name") names one just as well.
+_USER_MENTION = re.compile(r"(?<![A-Za-z0-9_])/?u(?:ser)?/[A-Za-z0-9_-]{3,20}", re.IGNORECASE)
+
+
+def _without_names(text: str) -> str:
+    """PURE. A text with every Reddit username it mentions taken out."""
+    return _USER_MENTION.sub("[user]", text)
+
+
 def _own_words(text: str) -> str:
-    """PURE. A decoded text without what it quotes, or "" when what is left only
-    says that words were taken down."""
+    """PURE. A decoded text without what it quotes and the usernames in it, or ""
+    when what is left only says that words were taken down."""
     words = without_reddit_quotes(text)
-    return "" if _is_placeholder(words) else words
+    return "" if _is_placeholder(words) else _without_names(words)
+
+
+def _is_official(row: dict) -> bool:
+    """PURE. Does a moderator or Reddit speak as such? House rules and welcome
+    messages are nobody's problem."""
+    return bool(row.get("distinguished"))
 
 
 def parse_posts(
@@ -517,9 +543,10 @@ def parse_posts(
     """PURE. Archive rows -> SourceItems, with no author to discard.
 
     `recent` (a keyword-free read) also names each post's thread, decodes
-    Reddit's `&amp;` entities, leaves out the lines a text quotes and never takes
-    a removal notice for words: a post with nothing else is dropped, and one that
-    kept its text but not its title is titled for its community.
+    Reddit's `&amp;` entities, leaves out the lines a text quotes, the usernames
+    in it and what moderators post as such, and never takes a removal notice for
+    words: a post with nothing else is dropped, and one that kept its text but not
+    its title is titled for its community.
     """
     rows = _rows(payload, url)
 
@@ -536,7 +563,10 @@ def parse_posts(
         citable += bool(post_id and subreddit and isinstance(row.get("title"), str))
         untitled = False
         if recent:
-            title, selftext = html.unescape(title), _own_words(html.unescape(selftext))
+            if _is_official(row):
+                continue
+            title = _without_names(html.unescape(title))
+            selftext = _own_words(html.unescape(selftext))
             if _is_placeholder(title):
                 if not selftext:
                     continue
@@ -595,7 +625,8 @@ def parse_comments(payload: Any, prepared: PreparedQuery, url: str) -> list[Sour
 
     A comment has no title of its own, so it is named for its community, and its
     relevance and snippet come from its body alone, without the lines it quotes.
-    One with no words of its own, or whose words were taken down, is left out.
+    One with no words of its own, whose words were taken down, or that a moderator
+    or AutoModerator wrote as such, is left out.
     Rows of which not one has the fields a permalink needs are a changed shape,
     not an empty community.
     """
@@ -615,7 +646,7 @@ def parse_comments(payload: Any, prepared: PreparedQuery, url: str) -> list[Sour
         if not (comment_id and post_id and subreddit and isinstance(raw, str)):
             continue
         citable += 1
-        body = _own_words(html.unescape(raw))
+        body = "" if _is_official(row) else _own_words(html.unescape(raw))
         if not body:
             continue
         published_at, confidence = _iso_from_epoch(row.get("created_utc"))
@@ -720,7 +751,7 @@ def build_recent_url(
         "subreddit": subreddit,
         "limit": str(max(1, min(limit, _MAX_LIMIT))),
         "sort": "desc",
-        "fields": ",".join(_FIELDS if kind == "posts" else _COMMENT_FIELDS),
+        "fields": ",".join(_RECENT_POST_FIELDS if kind == "posts" else _COMMENT_FIELDS),
         "after": max(first, last - datetime.timedelta(days=_RECENT_DAYS)).isoformat(),
         "before": (last + datetime.timedelta(days=1)).isoformat(),
     }
@@ -960,6 +991,8 @@ def _get_payload(
         # as often as by status, so both forms must be classified the same way.
         _raise_for_payload_error(payload, url)
     except SourceError as error:
+        if isinstance(error, SourceTimeout):
+            error.allowed = timeout
         raise _normalise(error, url) from error
     return payload
 
@@ -1277,19 +1310,38 @@ class ArcticShiftSource:
         return answers
 
 
+#: Statuses that say the time ran out, whatever the page under them says: a request
+#: timeout, a gateway timeout, and the two Cloudflare gives for an origin that does
+#: not answer.
+_TIMEOUT_STATUSES = frozenset((408, 504, 522, 524))
+
+#: A request that was given less than this and got no answer says nothing about the
+#: archive: near the end of a call's own time, a slow archive that works is cut off.
+_HANGING_SECONDS = 10.0
+
+
 def _as_timeout(error: SourceError) -> SourceError:
     """PURE. For the reads that send one request: every way the archive runs out
     of time is `_UpstreamTimeout`, so it ends the asking and starts the pause.
 
     That is the wording `_is_overload` knows, under any status; the README's
-    "Query timed out"; and a request the archive never answered. The keyword
-    search keeps its narrower test, so that it answers as it did.
+    "Query timed out"; a gateway's own timeout status; and a request the archive
+    never answered, unless this service cut it short. The keyword search keeps its
+    narrower test, so that it answers as it did.
     """
     if isinstance(error, _UpstreamTimeout | SourceRateLimited | SourceBlocked):
         return error
     origin = error.__cause__ or error
+    if isinstance(origin, SourceTimeout):
+        if origin.allowed is not None and origin.allowed < _HANGING_SECONDS:
+            return SourceUnavailable("the time for this read ran out before the archive answered")
+        return _UpstreamTimeout("the archive could not answer in time")
     said = getattr(origin, "body", None) or ""
-    if isinstance(origin, SourceTimeout) or _is_overload(said) or "timed out" in said.lower():
+    if (
+        error.status in _TIMEOUT_STATUSES
+        or _is_overload(said)
+        or "timed out" in said.lower()
+    ):
         return _UpstreamTimeout("the archive could not answer in time")
     return error
 

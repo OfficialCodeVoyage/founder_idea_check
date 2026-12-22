@@ -249,6 +249,9 @@ async function runAndNote(
         ...start,
         state: { kind: "finished", runId: result.runId },
       });
+    } else {
+      // Refused before it began, and the founder who pressed is told why.
+      forgetLastStart(userId);
     }
     return result;
   } catch (error) {

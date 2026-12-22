@@ -120,10 +120,13 @@ function Rows({ rows }: { rows: readonly Row[] }) {
   );
 }
 
+/** Both caps of a run in one sentence: see `IdeaFindingResult.leftOut`. */
 function leftOutNote(count: number): string {
-  return count === 1
-    ? "1 post or comment came back and was not read, because a run reads only the newest ones about the market."
-    : `${COUNT.format(count)} posts and comments came back and were not read, because a run reads only the newest ones about the market.`;
+  const what =
+    count === 1
+      ? "1 post or comment came back and was not read"
+      : `${COUNT.format(count)} posts and comments came back and were not read`;
+  return `${what}, because a run reads only so many: the newest, and of those the closest to what it looks for.`;
 }
 
 export function ReadReport({ result }: { result: IdeaFindingResult }) {

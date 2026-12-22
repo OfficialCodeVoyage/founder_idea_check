@@ -95,7 +95,7 @@ export function describeRefusal(
     case "disabled":
       return "Find a problem is switched off, so nothing was run. To switch it on, set ideaFinding to true in chat.config.ts and restart the app.";
     default:
-      return `Nothing was run and nothing was spent. ${result.detail}`;
+      return `Nothing was run. ${result.detail}`;
   }
 }
 

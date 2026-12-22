@@ -57,6 +57,16 @@ function laneRow({ label, outcome }: LaneReport): Row {
   }
 }
 
+/** With a `note`, half of it was not read, and nothing is known about that half. */
+function communityCount(signals: number, note: string | null): string {
+  if (signals > 0) {
+    return countPosts(signals);
+  }
+  return note
+    ? "The part that was read had no post or comment from the last 12 months."
+    : "It had no post or comment from the last 12 months.";
+}
+
 function communityRow({ name, outcome, subscribers }: CheckedCommunity): Row {
   const row = { name: `r/${name}` };
   switch (outcome.kind) {
@@ -65,9 +75,7 @@ function communityRow({ name, outcome, subscribers }: CheckedCommunity): Row {
         ...row,
         detail: [
           subscribers === null ? null : `${COUNT.format(subscribers)} members.`,
-          outcome.signals === 0
-            ? "It had no post or comment from the last 12 months."
-            : countPosts(outcome.signals),
+          communityCount(outcome.signals, outcome.note),
           outcome.note,
         ]
           .filter((part) => part !== null)

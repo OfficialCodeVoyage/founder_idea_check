@@ -32,7 +32,7 @@ export default function PrivacyPage() {
   const providers = config.services.aiProviders.join(", ");
 
   return (
-    <main className="prose dark:prose-invert container mx-auto max-w-3xl py-10">
+    <main className="prose dark:prose-invert container mx-auto max-w-3xl px-4 py-10">
       <h1>{config.policies.privacy.title}</h1>
       {config.policies.privacy.lastUpdated ? (
         <p>

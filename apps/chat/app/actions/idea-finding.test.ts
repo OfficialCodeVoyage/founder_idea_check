@@ -189,7 +189,10 @@ describe("startIdeaFindingRun, before anything is spent", () => {
 describe("startIdeaFindingRun, when the research service does not run", () => {
   it.each([
     ["nothing listens", () => Promise.reject(new Error("refused"))],
-    ["it fails", () => Promise.resolve(new Response("", { status: 500 }))],
+    [
+      "it fails",
+      () => Promise.resolve(Response.json({ ok: true }, { status: 500 })),
+    ],
     ["something else listens", () => Promise.resolve(new Response("hello"))],
   ])("spends nothing and says how to start it: %s", async (_, answer) => {
     sidecar.mockImplementation(answer);

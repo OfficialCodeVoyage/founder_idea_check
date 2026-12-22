@@ -121,7 +121,8 @@ testing. It needs, in `.env.local`:
 
 - `ANTHROPIC_API_KEY` for the reading and `OPENAI_API_KEY` for the comparing. Without both it refuses before it spends
   anything.
-- **The research sidecar, running** (above). Hacker News is on from the start. For Reddit, add `arctic-shift` to
+- **The research sidecar, running** (above). A run asks its `/v1/health` first and spends nothing when it does not answer.
+  Hacker News is on from the start. For Reddit, add `arctic-shift` to
   `RESEARCH_ENABLED_SOURCES` and restart the app and the sidecar. Without it a run reads Hacker News alone and says so.
 
 A run takes up to five minutes and is estimated at 2 to 4 US cents on your keys, not measured yet. It is charged also when

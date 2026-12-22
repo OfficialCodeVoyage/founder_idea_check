@@ -130,7 +130,7 @@ Decisions that are cheap to undo by accident. The hard-to-reverse ones are ADRs.
 - The model reads posts and points at them by number. It never writes a link, a quote or a score that is shown as it is:
   `verify-quote.ts` looks the words up in the post, and `score.ts` works out the number.
 - `harvest.ts` paces the Reddit archive, which is free and often down: one call at a time, a pause when it asks for one,
-  nothing after 150 seconds. "Nothing was found" and "it could not be read" are never the same sentence.
+  no read sent twice, nothing after 150 seconds. "Nothing was found" and "it could not be read" are never the same sentence.
 - One run at a time for one user is held in the memory of one server process (`app/actions/idea-finding.ts::runOnce`).
   Two processes would need a lock in the database.
 - Shared with businesses for sale: `lib/ai/{model-call,structured-call}.ts`, `lib/utils/time-limit.ts`,

@@ -52,7 +52,9 @@ One awaited server action (`app/actions/idea-finding.ts::startIdeaFindingRun`) r
 stages, lease or polling, and nothing relies on `after()`. The steps are `run.ts::runIdeaFinding`, which never throws: a
 step that fails ends the run with its name and a reason, and what part of a step missed is in the result.
 - **Before anything is spent** the action checks the session, the flag, the market (1–200 characters, with a letter in
-  it), the gateway's key, `OPENAI_API_KEY`, that a source is open and that the rubric file reads.
+  it), the gateway's key, `OPENAI_API_KEY`, that a source is open and that the rubric file reads. The last check asks the
+  sidecar's free `/v1/health` (`lib/signals/sidecar.ts::isSidecarRunning`, at most 5 s): when it does not answer, the run
+  is `not-ready` and says how to start the service. Without it the plan would be paid for before that is known.
 - **One run at a time for one user.** A second start for the same market gets the first one's answer, for another market
   "already running". The answer is kept for 3 s after the run ends, because Next.js sends a tab's server actions one after
   another: the second click of a double click arrives when the first run is over. This is held in the server's memory, so
@@ -92,9 +94,10 @@ step that fails ends the run with its name and a reason, and what part of a step
   also one call at a time, and given up after three failures in a row. Communities that were not reached are listed.
 - **Time:** plan 20 s, reading 150 s, each use of the embeddings 20 s, classify 45 s, synthesise 40 s: 295 s, and at most
   5 s more for each step whose call does not stop when told. A call that is stopped is charged at the most it can have cost.
-- **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 25 HN hits; the newest
-  1,200 signals are kept and the newest 300 relevant ones classified, and `leftOut` says how many were left out by either;
-  ≤10 themes. Six busy communities can fill both with recent posts, so that older HN items are not read.
+- **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 25 HN hits; 1,200
+  signals are kept, the newest of each source: each has up to half, and one may use what the other leaves, so that six
+  busy communities cannot push out Hacker News. Of the relevant ones the 300 closest to a pain query are classified, the
+  newest first only among equals. `leftOut` says how many were left out by either cap; ≤10 themes.
 - **What can never be quoted is not read:** a bare headline or a signal without a thread is dropped before the embeddings
   (`verify-quote.ts::isQuotable`). Most HN stories are links and go here.
 - **One complaint once:** before anything is classified, `score.ts::uniqueSignals` keeps one signal for each url and one
@@ -108,7 +111,8 @@ step that fails ends the run with its name and a reason, and what part of a step
 - **Classify:** batches of 25. Per signal: `speaker` (`works-in-market`|`customer`|`vendor`|`unclear`), `pain` (one
   sentence), `span` (verbatim) and `levels` (1–5 per rubric dimension shown, using the bands in
   `prompts/persona/problem-validation-rubric.md`, read from that file). A signal with no pain is dropped. A batch that
-  fails is counted in `gaps` as unread and the others carry on.
+  fails is counted in `gaps` as unread and the others carry on. A post the model named a problem for in an answer that is
+  out of bounds (`span` not 20–300 characters, `pain` empty or over 300) is not used, and is counted in `gaps` too.
 - **Cluster:** greedy leader clustering on each `pain` embedding, cosine `>= THEME_MIN` (start 0.75), largest first. An
   item joins the first theme whose leader it is close enough to. Items are taken in the order of their signal's url, so
   the order they arrive in changes nothing; equal themes keep that order. The sidecar's `pipeline/cluster.py` is lexical,
@@ -116,12 +120,19 @@ step that fails ends the run with its name and a reason, and what part of a step
 - **Synthesise:** one call for each theme of 3 or more signals; a smaller one can never have its three quotes. The model is
   shown at most 20 of them (number, speaker, pain, span) and answers with up to 8 numbers, a statement (≤300 characters)
   and a target user (≤120). It writes no quote: the words are the `span` that classify copied from that signal, so a quote
-  and the levels beside it come from the same reading. A statement with a web address, an e-mail address or a user's name
-  is not used, and a quote with one is dropped. An empty list means "not one problem". At most 6 quotes are kept.
+  and the levels beside it come from the same reading. Fewer than 3 valid numbers
+  mean "not one problem": that is an answer and not a failed call, and it is read before the texts. At most 6 quotes are
+  kept.
+- **No addresses:** a statement or a target user with a web address, an e-mail address or a user's name is not used, and a
+  quote with one is dropped (`address.ts::holdsAddress`). A bare domain counts ("auditpro.io", "hotelfix.com/buy"), by a
+  list of the plausible endings. An ending that is also a word ("hours.so I left", "auditpro.shop") is refused in the two
+  texts, which can become facts and which the model wrote, and in a quote only with a path after it. The price: in the
+  hotels market a sentence that says "Booking.com" cannot be quoted, so classify is told to choose another one.
 - **What a run may say.** "No problem was found" needs 50 signals read (a starting value, like `RELEVANCE_MIN`). With
-  fewer, `thinReason` says how little was read and that this is no finding. When no post came back and a source failed, the
+  fewer, `thinReason` says how little was read and that this is no finding. It is also never said when the model saw a
+  problem in an answer that could not be used: `thinReason` then says in how many posts. When no post came back and a source failed, the
   run failed. `gaps` names what neither a lane nor a community says: HN searches that failed beside others that answered,
-  signals in a failed batch, problems that could not be written up.
+  signals in a failed batch, answers that could not be used, problems that could not be written up.
 
 ## Scoring (code, never the model): `lib/idea-finding/score.ts::scoreCandidate`
 ```ts
@@ -277,7 +288,7 @@ output.
 | Synthesise | ≤10 | 1.4–3k / 0.1–0.5k | 0.14–0.30 + 0.05–0.25 |
 
 The prompts were measured on 2026-12-21 with full-length posts and the app's own token counter (o200k); the higher figure
-allows for longer quotes and for Claude counting a quarter more. Their fixed parts are 240, 730 and 270 tokens. The low
+allows for longer quotes and for Claude counting a quarter more. Their fixed parts are 240, 750 and 280 tokens. The low
 output is half the posts naming a problem and no thinking, the high one every post naming one and as much thinking again.
 
 **A full run is about 1.4–3.7¢, recorded as 2–4¢** (`CostAccumulator.settle` rounds up). With `maxOutputTokens` 8,000 on

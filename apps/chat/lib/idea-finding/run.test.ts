@@ -1115,6 +1115,7 @@ describe("holdsAddress", () => {
     "Mr.Smith said it took hours.then he left",
     "The U.S. desk, i.e. St.Louis, runs v2.0 and/or v3",
     "I waited... nobody came.",
+    "I do it from 11 p.m.to 2 a.m.at the desk",
   ])("leaves ordinary text alone: %j", (text) => {
     expect(holdsAddress(text)).toBe(false);
     expect(holdsAddress(text, { strict: true })).toBe(false);

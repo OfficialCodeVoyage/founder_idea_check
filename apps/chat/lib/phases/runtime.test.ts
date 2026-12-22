@@ -886,6 +886,32 @@ describe("runPostTurnPhasePass / provenance reaches the models", () => {
 
     expect(judgePrompt()).not.toContain("asserted by the founder");
   });
+
+  it("marks a suggestion for the JUDGE, the EXTRACTOR and the INTERVIEWER", async () => {
+    // A third origin that a mapping dropped, or a renderer did not know, would
+    // read as extracted evidence: Incident 5 again, with nobody behind the
+    // claim at all.
+    getProjectFacts.mockResolvedValue(
+      storedFacts().map((f, i) => ({
+        ...f,
+        origin: i === 0 ? ("idea-finding" as const) : ("extracted" as const),
+      }))
+    );
+    const marker =
+      "suggested by market idea finding from public posts; not stated by the founder; not evidence";
+
+    await runPostTurnPhasePass({
+      projectId: PROJECT_ID,
+      userId: OWNER_ID,
+      chatId: CHAT_ID,
+      assistantMessageId: "a1",
+    });
+    const systemBlock = await buildPhaseSystemBlock({ projectId: PROJECT_ID });
+
+    expect(judgePrompt()).toContain(marker);
+    expect(extractorPrompt()).toContain(marker);
+    expect(systemBlock).toContain(marker);
+  });
 });
 
 describe("phase budgets", () => {

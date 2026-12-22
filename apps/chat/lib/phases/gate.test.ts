@@ -904,6 +904,65 @@ describe("decideGate — the headline may not move on one label", () => {
   });
 });
 
+/**
+ * Market idea finding stores a suggested problem and target user as facts
+ * (ADR-0007). A judge that credits them has credited something nobody on the
+ * project said, so what stops it has to be code, not the marker in its prompt.
+ */
+describe("evaluateGate — a suggestion never counts", () => {
+  const SUGGESTED: KnownFact[] = [
+    {
+      key: "problem_statement",
+      value: "Night audit takes hours",
+      confidence: 40,
+      origin: "idea-finding",
+    },
+    {
+      key: "target_user",
+      value: "Hotel night auditors",
+      confidence: 40,
+      origin: "idea-finding",
+    },
+  ];
+  const creditsEverything: GateJudge = () =>
+    Promise.resolve({ evaluations: allMet() });
+  const evaluate = (facts: KnownFact[]) =>
+    evaluateGate(
+      { judge: creditsEverything },
+      {
+        phase: PHASE_ONE,
+        personaPrompt: "PERSONA",
+        phasePrompt: "PHASE",
+        transcript: [{ role: "assistant", text: "Night audit takes hours?" }],
+        facts,
+      }
+    );
+
+  it("BLOCKs a project that holds only suggestions, whatever the judge says", async () => {
+    const verdict = await evaluate(SUGGESTED);
+
+    expect(verdict.decision).toBe("BLOCK");
+    expect(verdict.obstacle?.kind).toBe("no-facts-yet");
+  });
+
+  it("drops a criterion that rests on a suggestion from met to partial, and BLOCKs", async () => {
+    const verdict = await evaluate([
+      ...SUGGESTED,
+      { key: "problem_frequency", value: "Every night", confidence: 80 },
+    ]);
+
+    expect(verdict.decision).toBe("BLOCK");
+    const problem = verdict.perCriterion.find(
+      (e) => e.criterionId === "problem-statement"
+    );
+    expect(problem?.status).toBe("partial");
+    expect(verdict.missing).toEqual([
+      "the founder's own statement of problem_statement",
+      "the founder's own statement of target_user",
+    ]);
+  });
+});
+
 describe("renderFacts — the judge can tell who asserted what", () => {
   it("marks a founder-corrected fact so it cannot read as extracted evidence", () => {
     // The whole reason the provenance column exists. A judge that cannot tell

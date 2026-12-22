@@ -249,3 +249,60 @@ describe("reconcileFacts — a founder's correction is never overwritten", () =>
     expect(result.updates).toHaveLength(1);
   });
 });
+
+describe("reconcileFacts — only the founder's words replace a suggestion", () => {
+  const suggested: KnownFact[] = [
+    {
+      key: "problem_statement",
+      value: "Night audit takes hours",
+      confidence: 40,
+      origin: "idea-finding",
+    },
+  ];
+  const turn = [
+    {
+      role: "user" as const,
+      text: "Yes. I was the auditor, and night audit takes hours at “our” hotel.",
+    },
+    {
+      role: "assistant" as const,
+      text: "So front desk staff reconcile every folio by hand until 4am?",
+    },
+  ];
+
+  it("lets the founder's own statement take over, even with the same value", () => {
+    // Same value and same confidence: the "unchanged" test would skip it, and
+    // the phase would stay closed on a fact the founder has now stated.
+    const restated = fact(
+      "problem_statement",
+      "Night audit takes hours",
+      40,
+      'night audit takes hours  at "our" hotel'
+    );
+    const result = reconcileFacts(suggested, [restated], turn);
+
+    expect(result.updates).toEqual([restated]);
+    expect(result.skipped).toEqual([]);
+  });
+
+  it.each([
+    [
+      "the assistant's words",
+      "Front desk staff reconcile every folio by hand",
+      "front desk staff reconcile every folio by hand",
+    ],
+    ["a bare yes", "Night audit takes hours", "Yes."],
+    ["no quote at all", "Night audit takes hours", " "],
+  ])("does not take %s for the founder's", (_what, value, evidence) => {
+    const result = reconcileFacts(
+      suggested,
+      [fact("problem_statement", value, 95, evidence)],
+      turn
+    );
+
+    expect(result.updates).toEqual([]);
+    expect(result.skipped).toEqual([
+      { key: "problem_statement", why: "not-stated-by-founder" },
+    ]);
+  });
+});

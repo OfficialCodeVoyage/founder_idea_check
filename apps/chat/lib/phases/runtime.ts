@@ -49,11 +49,13 @@ import {
   createModelGateJudge,
 } from "./model-adapters";
 import { humanizeCriterionId, trustedCriterionStatuses } from "./rail";
-import type {
-  CriterionStatus,
-  GateVerdict,
-  PhaseDefinition,
-  TranscriptTurn,
+import {
+  type CriterionStatus,
+  countsAsEstablished,
+  type FactOrigin,
+  type GateVerdict,
+  type PhaseDefinition,
+  type TranscriptTurn,
 } from "./types";
 
 const log = createModuleLogger("phases:runtime");
@@ -267,7 +269,7 @@ function toStoredFacts(
     updatedAt: Date;
     phaseKey: string;
     embedding?: number[] | null;
-    origin?: "extracted" | "founder";
+    origin?: FactOrigin;
   }[]
 ): StoredFact[] {
   return rows.map((r) => ({
@@ -490,6 +492,9 @@ export async function buildPhaseSystemBlock({
       workflowComplete: resolution.workflowComplete,
       target,
       openFieldworkTitles: openFieldworkTitles(phase, statuses),
+      suggestedFactKeys: storedFacts
+        .filter((fact) => !countsAsEstablished(fact))
+        .map((fact) => fact.key),
     }),
   });
 }
@@ -703,7 +708,8 @@ async function runPhasePass({
     confidence: r.confidence,
     // Same omission, same fix. The extractor is shown the known facts through
     // the same `renderFacts`, and it decides whether to overwrite them — so it
-    // needs to know which ones a founder put there by hand.
+    // needs to know which ones a founder put there by hand, and which ones are
+    // only suggestions.
     origin: r.origin,
   }));
 
@@ -728,6 +734,7 @@ async function runPhasePass({
     getLanguageModel(config.ai.workflows.extract, "extract"),
   ]);
 
+  const turn = lastExchange(chatTranscript);
   const extracted = await extractFacts(
     {
       extract: createModelFactExtractor({
@@ -753,12 +760,14 @@ async function runPhasePass({
     {
       phase,
       personaPrompt: loadPersonaPrompt(),
-      turn: lastExchange(chatTranscript),
+      turn,
       knownFacts: known,
     }
   );
 
-  const { inserts, updates } = reconcileFacts(known, extracted);
+  // The same exchange the extractor read: a suggestion gives way only to words
+  // found in the founder's half of it.
+  const { inserts, updates } = reconcileFacts(known, extracted, turn);
   const factsChanged = inserts.length + updates.length;
   await upsertProjectFacts({
     projectId,

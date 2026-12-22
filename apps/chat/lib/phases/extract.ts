@@ -1,6 +1,9 @@
 import { isDeclinedCall } from "@/lib/ai/refused-reply";
+import { norm } from "@/lib/utils/norm";
+import { STOP_WORDS } from "./context";
 import { DOCUMENT_MARKER_NOTE, renderFacts, renderTranscript } from "./gate";
 import {
+  countsAsEstablished,
   type ExtractedFact,
   ExtractionOutputSchema,
   FACT_KEY_PATTERN,
@@ -44,10 +47,29 @@ export type BuildExtractionPromptInput = {
 /** Below this, a fact is noise and is discarded before it reaches the store. */
 export const MIN_FACT_CONFIDENCE = 40;
 
+/**
+ * Added ONLY when a known fact is a suggestion from market idea finding, so the
+ * prompt of every other project stays byte for byte what it was.
+ *
+ * "Do not repeat unchanged" would otherwise swallow the one extraction that
+ * matters: a founder who agrees with the suggestion often restates it in nearly
+ * the same words. `reconcileFacts` checks in code what this asks for.
+ */
+const RESTATEMENT_RULE = `
+- A known fact marked "suggested by market idea finding" is NOT established and
+  nobody on this project has said it. When the USER states that fact, emit it
+  even if the value is the same as the one listed. Its evidence must be quoted
+  word for word from a USER message, never from the ASSISTANT, and its value must
+  use the USER's own words and language. A bare agreement ("yes", "exactly") and
+  the ASSISTANT repeating the suggestion do not state it: emit nothing for them.`;
+
 export function buildExtractionPrompt(
   input: BuildExtractionPromptInput
 ): ExtractRequest {
   const { phase, personaPrompt, turn, knownFacts } = input;
+  const restatementRule = knownFacts.every(countsAsEstablished)
+    ? ""
+    : RESTATEMENT_RULE;
 
   const system = [
     personaPrompt,
@@ -65,7 +87,7 @@ Rules:
   Observed behaviour or money spent scores high; a survey answer or "people
   would love this" scores below ${MIN_FACT_CONFIDENCE} and will be discarded.
 - Extract nothing rather than something speculative. An empty list is a valid answer.
-- ${DOCUMENT_MARKER_NOTE}`,
+- ${DOCUMENT_MARKER_NOTE}${restatementRule}`,
   ].join("\n\n---\n\n");
 
   const prompt = [
@@ -130,9 +152,58 @@ export type FactReconciliation = {
   /** Keys deliberately left alone. */
   skipped: {
     key: string;
-    why: "unchanged" | "lower-confidence" | "founder-asserted";
+    why:
+      | "unchanged"
+      | "lower-confidence"
+      | "founder-asserted"
+      | "not-stated-by-founder";
   }[];
 };
+
+/** Quote marks a model wraps around a quote. They are not part of it. */
+const OUTER_QUOTES = /^["'\s]+|["'\s]+$/g;
+const WORD = /[\p{L}\p{M}\p{N}]{3,}/gu;
+
+function contentWords(text: string): string[] {
+  const words = norm(text).toLowerCase().match(WORD) ?? [];
+  return words.filter((word) => !STOP_WORDS.has(word));
+}
+
+/**
+ * PURE. Did the FOUNDER state this fact in this exchange?
+ *
+ * The extractor also reads the assistant's reply, and the interviewer has the
+ * suggestion in its prompt. So two things are checked here and not left to the
+ * model:
+ *
+ *  1. The evidence is found word for word in one of the founder's own messages.
+ *     An interviewer repeating the suggestion does not count.
+ *  2. The value shares at least one real word with that evidence. Without this,
+ *     "is it that night audits take hours?" answered by "yes" would store the
+ *     suggestion as something the founder said, with "yes" as its proof.
+ *
+ * Fails closed: no quote, or no founder message, is a no. A restatement this
+ * misses (the value came back in another language, or in a script written
+ * without spaces) leaves the suggestion in place, and Correct on the facts
+ * screen still makes the fact the founder's.
+ */
+function statedByFounder(
+  fact: ExtractedFact,
+  turn: readonly TranscriptTurn[]
+): boolean {
+  const quote = norm(fact.evidence).replace(OUTER_QUOTES, "");
+  if (quote.length === 0) {
+    return false;
+  }
+  const isFounders = turn.some(
+    (t) => t.role === "user" && norm(t.text).includes(quote)
+  );
+  if (!isFounders) {
+    return false;
+  }
+  const said = new Set(contentWords(quote));
+  return contentWords(fact.value).some((word) => said.has(word));
+}
 
 /**
  * PURE. Decides insert vs update vs skip. The SQL upsert is deliberately dumb
@@ -149,10 +220,17 @@ export type FactReconciliation = {
  * disappear with no message. It is checked FIRST, before the confidence
  * comparison, because a high-confidence extraction is exactly the case that
  * would otherwise win.
+ *
+ * A SUGGESTION IS REPLACED BY THE FOUNDER'S WORDS AND BY NOTHING ELSE. It has
+ * its own branch before the "unchanged" and confidence tests, because neither
+ * applies: its confidence is the system's number, and the founder saying the
+ * same thing is news. `turn` is the exchange the extraction read. A caller that
+ * leaves it out has shown no founder's words, so every suggestion stays.
  */
 export function reconcileFacts(
   existing: KnownFact[],
-  incoming: ExtractedFact[]
+  incoming: ExtractedFact[],
+  turn: readonly TranscriptTurn[] = []
 ): FactReconciliation {
   const byKey = new Map(existing.map((f) => [f.key, f]));
   const result: FactReconciliation = {
@@ -169,6 +247,14 @@ export function reconcileFacts(
     }
     if (prior.origin === "founder") {
       result.skipped.push({ key: fact.key, why: "founder-asserted" });
+      continue;
+    }
+    if (!countsAsEstablished(prior)) {
+      if (statedByFounder(fact, turn)) {
+        result.updates.push(fact);
+      } else {
+        result.skipped.push({ key: fact.key, why: "not-stated-by-founder" });
+      }
       continue;
     }
     if (prior.value === fact.value && prior.confidence === fact.confidence) {

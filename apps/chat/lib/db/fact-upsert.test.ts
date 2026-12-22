@@ -36,6 +36,19 @@ const EMBEDDING_COLUMNS = [
   "embeddingDims",
 ] as const;
 
+/**
+ * The replacing row is written over the suggested one IN PLACE. If the origin
+ * survived that, the founder's own statement would stay marked "not evidence"
+ * and the gate would BLOCK on it for ever.
+ */
+describe("ProjectFact upsert turns a suggestion into an extracted fact", () => {
+  it("changes `idea-finding` to `extracted` and leaves every other origin alone", () => {
+    expect(clauseText("origin")).toBe(
+      `CASE WHEN "ProjectFact"."origin" = 'idea-finding' THEN 'extracted' ELSE "ProjectFact"."origin" END`
+    );
+  });
+});
+
 describe("ProjectFact upsert invalidates a vector whose text changed", () => {
   it.each(
     EMBEDDING_COLUMNS

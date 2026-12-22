@@ -296,6 +296,12 @@ export type PhaseDirectiveInput = {
    * text. Absent or empty: no planning paragraph (`fieldworkPlanLines`).
    */
   openFieldworkTitles?: readonly string[];
+  /**
+   * Keys of the stored facts that are only suggestions from market idea finding
+   * (`lib/phases/types.ts::countsAsEstablished`). Keys, never values. Absent or
+   * empty: no paragraph (`suggestedFactLines`).
+   */
+  suggestedFactKeys?: readonly string[];
 };
 
 /**
@@ -482,11 +488,32 @@ function fieldworkPlanLines(
   ];
 }
 
+/**
+ * A SUGGESTION IS SOMETHING TO ASK ABOUT, NOT SOMETHING TO BUILD ON.
+ *
+ * The fact block marks a suggested fact (`lib/phases/gate.ts::renderFacts`); this
+ * tells the interviewer what to do about it. An interviewer that reads the
+ * suggestion out and asks "is that right?" gets a "yes", which states nothing:
+ * `lib/phases/extract.ts::reconcileFacts` does not accept it and the phase stays
+ * closed. So the instruction is to ask openly, one fact at a time, and to name
+ * the other way in, the facts screen.
+ *
+ * Rendered in every branch where the phase is still open, before the turn's one
+ * question, which it conditions and does not replace.
+ */
+function suggestedFactLines(keys: readonly string[] | undefined): string[] {
+  if (!keys || keys.length === 0) {
+    return [];
+  }
+  return [
+    "",
+    `Market idea finding suggested these facts from public posts: ${keys.map((key) => `"${key}"`).join(", ")}. The founder did not say them and they are not evidence, so never present one as settled or as the founder's view. Ask the founder to state each in their own words, from what they have seen or heard themselves, one per turn. Do not read the suggestion out and ask them to agree: a "yes" does not count, only their own statement does. They can also correct it themselves on the project's Facts screen.`,
+  ];
+}
+
 function blockedDirective(
   state: PhaseGateState,
-  phase: PhaseDefinition,
-  target: DirectiveTarget | null | undefined,
-  openFieldworkTitles: readonly string[] | undefined
+  { phase, target, openFieldworkTitles, suggestedFactKeys }: PhaseDirectiveInput
 ): string[] {
   const lines = [
     `${DIRECTIVE_HEADING} — as of last turn, BLOCKED on ${phaseLabel(phase)}.`,
@@ -515,6 +542,7 @@ function blockedDirective(
       `This phase has now been judged ${state.attemptCount} times and is still short. Do not re-ask the same question in the same words — that is a deadlock, not persistence. Name the criterion that is blocking, say explicitly that the phase cannot close without it, and offer one concrete way to get that evidence, or one way to reframe the problem so a different answer becomes possible.`
     );
   }
+  lines.push(...suggestedFactLines(suggestedFactKeys));
   lines.push(...targetLines(target));
   lines.push(...fieldworkPlanLines(state, openFieldworkTitles, true));
   lines.push("", askLine(state.nextQuestion));
@@ -523,9 +551,7 @@ function blockedDirective(
 
 function warnedDirective(
   state: PhaseGateState,
-  phase: PhaseDefinition,
-  target: DirectiveTarget | null | undefined,
-  openFieldworkTitles: readonly string[] | undefined
+  { phase, target, openFieldworkTitles, suggestedFactKeys }: PhaseDirectiveInput
 ): string[] {
   const lines = [
     `${DIRECTIVE_HEADING} — as of last turn, ${phaseLabel(phase)} clears its blocking criteria but the gate flagged a weakness.`,
@@ -543,6 +569,7 @@ function warnedDirective(
     "",
     "Keep working inside this phase and keep the conversation moving — this is not a refusal. State the weakness above once, in one sentence, the first time it is relevant, and do not treat it as closed. You still may not tell the founder the phase is complete; the gate decides that, not you."
   );
+  lines.push(...suggestedFactLines(suggestedFactKeys));
   lines.push(...targetLines(target));
   lines.push(
     ...fieldworkPlanLines(
@@ -578,18 +605,20 @@ function passedDirective(input: PhaseDirectiveInput): string[] {
 }
 
 function openingDirective(input: PhaseDirectiveInput): string[] {
-  const { phase, previousPhase } = input;
+  const { phase, previousPhase, suggestedFactKeys } = input;
   if (previousPhase) {
     return [
       `${DIRECTIVE_HEADING} — ${phaseLabel(previousPhase)} is closed. The founder is now in ${phaseLabel(phase)}, which has not been judged yet.`,
       "",
       `Open it: one sentence on what phase ${previousPhase.order} established, one sentence on what this phase decides, then the first question of the brief above. Do not reopen phase ${previousPhase.order}.`,
+      ...suggestedFactLines(suggestedFactKeys),
     ];
   }
   return [
     `${DIRECTIVE_HEADING} — ${phaseLabel(phase)}. The gate has not judged this phase yet, so there is nothing to report back and nothing to refuse.`,
     "",
     "Work the brief above: ask one question at a time and wait for the answer. Do not claim the phase is complete and do not advance it — a separate gate decides that after each turn.",
+    ...suggestedFactLines(suggestedFactKeys),
   ];
 }
 
@@ -614,19 +643,9 @@ export function buildPhaseDirective(input: PhaseDirectiveInput): string {
   if (state === null || state.decision === null) {
     lines = openingDirective(input);
   } else if (state.decision === "BLOCK") {
-    lines = blockedDirective(
-      state,
-      input.phase,
-      input.target,
-      input.openFieldworkTitles
-    );
+    lines = blockedDirective(state, input);
   } else if (state.decision === "WARN") {
-    lines = warnedDirective(
-      state,
-      input.phase,
-      input.target,
-      input.openFieldworkTitles
-    );
+    lines = warnedDirective(state, input);
   } else {
     lines = passedDirective(input);
   }

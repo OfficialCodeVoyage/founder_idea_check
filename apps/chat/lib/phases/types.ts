@@ -262,13 +262,45 @@ export const GateVerdictSchema = z.object({
 
 export type GateVerdict = z.infer<typeof GateVerdictSchema>;
 
+/**
+ * WHO OR WHAT PUT A FACT IN THE STORE. The one list: the column, its CHECK, the
+ * schema below and every reader derive from it, so a new origin is a compile
+ * error in each place that has to decide what it means.
+ *
+ *  extracted    — read out of the conversation by the extractor, with a quote.
+ *  founder      — typed or corrected by the founder (ADR-0003).
+ *  idea-finding — SUGGESTED by market idea finding from public posts. Nobody on
+ *                 this project has said it or found it out (ADR-0007).
+ */
+export const FACT_ORIGINS = ["extracted", "founder", "idea-finding"] as const;
+export type FactOrigin = (typeof FACT_ORIGINS)[number];
+
+const ESTABLISHES_A_FACT: Record<FactOrigin, boolean> = {
+  extracted: true,
+  founder: true,
+  "idea-finding": false,
+};
+
+/**
+ * PURE. May this fact be counted, or used as something the project knows?
+ *
+ * False for a suggestion. Everything that COUNTS facts or grounds an artifact
+ * in them asks this one question: the gate, the persona, the simulation, the
+ * canvas and the export. An origin this build does not know answers false too.
+ */
+export function countsAsEstablished(fact: {
+  origin?: FactOrigin | undefined;
+}): boolean {
+  return ESTABLISHES_A_FACT[fact.origin ?? "extracted"] === true;
+}
+
 /** A fact as stored / as read back into a prompt. */
 export const KnownFactSchema = z.object({
   key: z.string().regex(FACT_KEY_PATTERN),
   value: z.string().min(1),
   confidence: z.number().int().min(0).max(100),
   /**
-   * Who asserted this: the extractor, or the founder correcting it by hand.
+   * Who asserted this, or that nobody has yet: see `FACT_ORIGINS`.
    *
    * OPTIONAL, and the omission is deliberate rather than a defaulted unknown.
    * The gate's eval fixtures hold scores of hand-written KnownFact literals and
@@ -277,7 +309,7 @@ export const KnownFactSchema = z.object({
    * PATH always supplies it explicitly, so absence can never originate from the
    * database — only from a literal that predates the column.
    */
-  origin: z.enum(["extracted", "founder"]).optional(),
+  origin: z.enum(FACT_ORIGINS).optional(),
 });
 
 export type KnownFact = z.infer<typeof KnownFactSchema>;

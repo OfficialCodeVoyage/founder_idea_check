@@ -6,11 +6,13 @@ _Last updated: 2026-12-21 (`feat/listings-261221`)_
 ## Current focus
 - Branch: `main`. IdeaGate (formerly Founder Idea Check) was released publicly on 2026-11-12. Every change now lands through a
   squash-merged pull request with a green `ci-success`.
-- In flight: businesses for sale (`feat/listings-261221`). An idea is matched with businesses on five marketplaces; the
-  rules are in `docs/ADR/0006-businesses-for-sale-sources.md`. TrustMRR, Acquire.com and Flippa are built from their
-  documentation and have not answered a real request yet: that needs a key for each.
-- Next: 1) the market idea-finding spec (`docs/specs/`): update it for the Claude models and the removed balance, then
-  build it 2) the open Dependabot updates.
+- In flight: market idea finding, approved by the owner on 2026-12-21. Spec and build order:
+  `docs/specs/market-idea-finding.md` (seven small pull requests, the gate safeguards first; the last one starts with a
+  paid run that needs its own yes).
+- Done 2026-12-21: businesses for sale (#51, rules in `docs/ADR/0006-businesses-for-sale-sources.md`). TrustMRR,
+  Acquire.com and Flippa are built from their documentation and have not answered a real request yet: that needs a key
+  for each. No security review has covered it (SWEEP-F56).
+- Next: the open Dependabot updates.
 - Waiting on owner: a TrustMRR key, to try that marketplace for real; TrustMRR's written permission before its listings
   may reach a model or a hosted copy.
 - Setup progress and the mapping table: `.planning/agent-setup.md`.

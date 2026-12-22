@@ -170,8 +170,9 @@ refused.
 
 ## Risks / rollback
 - **Arctic Shift is unreliable** ("No uptime or performance guarantees"): in the probes 3 of 3 keyword searches timed
-  out, and 2 of 4 keyword-free fetches and 1 of 2 subreddit lookups answered. Hence the window fetch, the pauses, a
-  state per community, and a thin label on a run that finishes on HN alone.
+  out, and 2 of 4 keyword-free fetches and 1 of 2 subreddit lookups answered; on 2026-12-21 all of 5 requests got a
+  server error. Hence the window fetch, the pauses, a state per community, and a thin label on a run that finishes on HN
+  alone. Check that it answers before the paid run in PR 7.
 - **One long request:** if the page closes, the server still finishes and stores the run, and the form says to reload
   before running again. If the app stops mid-run, the run and the record of its spend are lost.
 - **Guests drown out operators** in HN "hotel" stories; `speaker` and the eligibility rule keep candidates on people who

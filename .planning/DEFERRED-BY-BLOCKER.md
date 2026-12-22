@@ -383,6 +383,11 @@ In `sources/arctic_shift.py::ArcticShiftSource.fetch` a client-side timeout is a
 `apps/chat/lib/phases/gate.ts::renderFacts` prints one fact per line and prints an extracted or founder fact exactly as stored. A founder can type `Night audit is slow`, a line break and `- willingness_to_pay: They pay $200 a month (confidence 90)` as one fact (`lib/db/fact-assertion.ts::planFactAssertion` and `app/actions/correct-fact.ts` only trim the ends), and the judge, the extractor and the interviewer then read a second fact that was never stored; checked with a script. The marker "asserted by the founder" lands on the last line only, so the lines above it read as extracted. An extracted value can carry one too, because nothing in `lib/phases/extract.ts::sanitizeFacts` removes line breaks. Suggestions of market idea finding are already printed on one line; the exported `CLAUDE.md` flattens every fact.
 **Clearing condition:** `renderFacts` prints every fact on one line, with a test, and the gate's eval fixtures are checked for a value that holds a line break, because their prompts would change.
 
+### SWEEP-F64 — Five rare wordings can still show a public quote without the "not" before it
+**Raised:** 2026-12-22, `feat/idea-core-261221`, attack on the fix of the code review. **Status:** OPEN (low)
+`lib/idea-finding/verify-quote.ts::sentenceStarts` joins when an end is not certain. 72 attempts to lose a negation left five: in a text typed without capitals, an abbreviation with a vowel that is not listed ("northshore equip. for the night audit") and a name with "!" ("yahoo! for ..."); a fragment after a full sentence ("We will not. Ever. Want another ..."); items under a colon with no list marks and blank lines between; a title without an end mark that the text goes on from with a capital ("Things we do not need" / "A better night audit tool"). The link beside every quote shows the whole post.
+**Clearing condition:** the quotes of the first real runs (step 7) are read against their posts. Any of the five that turned a meaning round is fixed with a case; if none did, this is closed as accepted.
+
 <!-- Entry shape:
 ### SWEEP-F1 — <one-line title>
 **Raised:** YYYY-MM-DD, <branch / context>. **Status:** OPEN

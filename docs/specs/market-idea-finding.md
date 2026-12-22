@@ -14,7 +14,9 @@ teaches that gates are decoration. Idea finding has no gate; the new project's g
 1. The founder types `hotels` (1–200 chars). The form says a run takes 2–5 minutes and costs a few cents on their own
    API keys. If Reddit is off (the default) it says so first, with the line that turns it on.
 2. **Plan:** one model call names who works there (front-desk agent, night auditor), 8 pain queries ("night audit takes
-   hours") and up to 10 subreddits, each checked in code before use (r/hotels: 34,771 members).
+   hours") and up to 10 subreddits, each checked in code before use (r/hotels: 34,771 members). `plan.ts::readPlan`
+   keeps at most 6 roles, 8 queries and 10 names (60, 100 and 21 characters), each once whatever its case; an empty or
+   longer entry is dropped, not cut.
 3. **Harvest → analyse → synthesise** (below) in one server action, while the form shows a waiting state.
 4. **Browse:** 5–10 ranked cards with statement, target user, F×I×W×P and band, thread and community counts, and 3–6
    quotes with source, date and link (fewer cards only with a written reason), then the lane report.
@@ -64,13 +66,16 @@ One awaited server action runs all of it, as for listings: no stages, lease or p
   1,200 signals are kept and the report says how many were left out; ≤300 classified, ≤10 themes.
 - **Relevance:** `text-embedding-3-small` via `lib/embeddings/provider.ts::getEmbeddingProvider`. A signal is kept when
   `max(cosineSimilarity(signal, query_i)) >= RELEVANCE_MIN` (start 0.35, set from the hotels QA run). Word overlap is
-  not enough: of the first 10 HN comments for "hotel front desk software", 2 were on topic. With no `OPENAI_API_KEY` the
-  provider is null: the run refuses before it spends anything and names the variable.
+  not enough: of the first 10 HN comments for "hotel front desk software", 2 were on topic. A zero vector or one of
+  another length is not kept. With no `OPENAI_API_KEY` the provider is null: the run refuses before it spends anything
+  and names the variable.
 - **Classify:** batches of 25. Per signal: `speaker` (`works-in-market`|`customer`|`vendor`|`unclear`), `pain` (one
   sentence), `span` (verbatim) and `levels` (1–5 per rubric dimension shown, using the bands in
   `prompts/persona/problem-validation-rubric.md`). A signal with no pain is dropped.
-- **Cluster:** greedy leader clustering on each `pain` embedding, cosine `>= THEME_MIN` (start 0.75), largest first. The
-  sidecar's `pipeline/cluster.py` is lexical, so it is not reused.
+- **Cluster:** greedy leader clustering on each `pain` embedding, cosine `>= THEME_MIN` (start 0.75), largest first. An
+  item joins the first theme whose leader it is close enough to. Items are taken in the order of their signal's url, so
+  the order they arrive in changes nothing; equal themes keep that order. The sidecar's `pipeline/cluster.py` is lexical,
+  so it is not reused.
 
 ## Scoring (code, never the model): `lib/idea-finding/score.ts::scoreCandidate`
 ```ts
@@ -82,15 +87,22 @@ const band = rubricScore >= 250 ? "strong" : rubricScore >= 100 ? "promising" : 
 const eligible = (c) => c.quotes.length >= 3 && c.distinctThreads >= 2 && worksInMarketQuotes(c) >= 2;
 // order: rubricScore desc, distinctThreads desc, distinctCommunities desc, newest quote desc; keep 10
 ```
+`q` holds one quote for each post or comment, and the same words once, whoever posted them, so "3 quotes" are three
+items. Communities are counted without case. `rankCandidates` applies the rule and the order; with fewer than 5 left,
+`thinReason` says how many were proposed and how many each rule dropped (a candidate counts under the first it fails).
+The band is worked out from the stored score and not stored.
 Cards call it a "public-signal score", not a validation score; the gate never reads it.
 
 ## Verbatim quotes: `lib/idea-finding/verify-quote.ts::verifyQuote`
-The model cites a reference number and a quote, never a url. Code requires the signal to be from this run, the quote to
-be 20–300 chars, and `norm(text).includes(norm(quote))`, where `text` is title and snippet for a post or story and the
-snippet alone for a comment, whose title is not its author's words (`norm`: NFKC, straight quotes, collapsed whitespace,
-case kept). A failing quote is dropped, never repaired; a candidate left with fewer than 3 is dropped and counted in
-`thinReason`. Url, date and source come from the signal, so every link was fetched in this run; quoted signals stay on
-the run so the check can be replayed.
+The model cites a reference number and a quote, never a url. Code requires the signal to be one the model was given
+under that number, the quote to be 20–300 chars, and `norm(text).includes(norm(quote))`, where `text` is the title or
+the snippet of a post or story, each on its own, and the snippet alone for a comment, whose title is not its author's
+words (`norm`: NFKC, straight quotes, collapsed whitespace, case kept). Also not quotable: a match that cuts a word or a
+number in two ("happy" out of "unhappy"), a line that starts with ">", the last word of a snippet at the sidecar's
+500-character cut, the sidecar's "Post in r/…" title, and a signal with no thread, no web url or another source. What is
+stored is the source's own characters, which must be 20–300 too. A failing quote is dropped, never repaired; a candidate
+left with fewer than 3 is dropped and counted in `thinReason`. Url, date and source come from the signal, so every link
+was fetched in this run; quoted signals stay on the run so the check can be replayed.
 
 ## Data model (PR 3, migration `0057`; CHECKs hand-written per `.claude/rules/db.md`)
 The stored shapes are zod schemas in `lib/idea-finding/types.ts`, parsed on read and before the write.

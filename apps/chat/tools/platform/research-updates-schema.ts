@@ -113,7 +113,7 @@ const LaneOutcomeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("not-attempted") }),
 ]);
 
-const LaneReportSchema = z.object({
+export const LaneReportSchema = z.object({
   sourceId: z.string(),
   /** The human label, not the id. A founder does not know "web-keyless". */
   label: z.string(),

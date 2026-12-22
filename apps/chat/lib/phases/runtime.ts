@@ -17,6 +17,7 @@ import {
 import {
   getAllMessagesByChatId,
   getAllMessagesByProjectId,
+  getProjectById,
 } from "@/lib/db/queries";
 import { getEmbeddingProvider } from "@/lib/embeddings/provider";
 import { embeddingCostCents } from "@/lib/embeddings/text";
@@ -41,7 +42,7 @@ import {
   type DirectiveTarget,
   toPhaseGateState,
 } from "./directive";
-import { extractFacts, holdsSuggestion, reconcileFacts } from "./extract";
+import { extractFacts, reconcileFacts } from "./extract";
 import { documentMarker, evaluateGate, failClosedVerdict } from "./gate";
 import {
   chargeUsageTo,
@@ -676,11 +677,17 @@ async function runPhasePass({
   phase: PhaseDefinition;
   costAccumulator?: CostAccumulator;
 }): Promise<{ decision: "PASS" | "WARN" | "BLOCK"; factsChanged: number }> {
-  const [projectMessages, chatMessages, priorRows] = await Promise.all([
-    getAllMessagesByProjectId({ projectId, userId }),
-    getAllMessagesByChatId({ chatId }),
-    getProjectFacts({ projectId }),
-  ]);
+  const [projectMessages, chatMessages, priorRows, project] = await Promise.all(
+    [
+      getAllMessagesByProjectId({ projectId, userId }),
+      getAllMessagesByChatId({ chatId }),
+      getProjectFacts({ projectId }),
+      getProjectById({ id: projectId }),
+    ]
+  );
+  // Read from the project and not from the caller, so no caller can forget it.
+  // Fails closed: only a row that says "not from a suggestion" is unguarded.
+  const guarded = project?.startedFromSuggestion !== false;
 
   const projectTranscript = budgetTranscript(
     toTranscript(projectMessages),
@@ -762,15 +769,14 @@ async function runPhasePass({
       personaPrompt: loadPersonaPrompt(),
       turn,
       knownFacts: known,
+      guarded,
     }
   );
 
-  // A guarded project stores only words found in the founder's half of the
-  // exchange the extractor read. Guarded is read off the stored facts for now;
-  // the pull request that adds the pick makes it last for the project's life
-  // (docs/specs/market-idea-finding.md, rule 4).
+  // Under a guarded key only words found in the founder's half of the exchange
+  // the extractor read are stored (`./extract.ts::guardedKeys`).
   const { inserts, updates, skipped } = reconcileFacts(known, extracted, {
-    guarded: holdsSuggestion(known),
+    guarded,
     turn,
   });
   const notStated = skipped

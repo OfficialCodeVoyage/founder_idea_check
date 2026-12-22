@@ -137,6 +137,7 @@ describe("buildExtractionPrompt", () => {
     personaPrompt: "PERSONA",
     turn: [{ role: "user" as const, text: "dog walkers lose keys constantly" }],
     knownFacts: [] as KnownFact[],
+    guarded: false,
   };
 
   it("names the permitted vocabulary so out-of-vocabulary keys are discouraged", () => {
@@ -164,6 +165,7 @@ describe("extractFacts — never breaks the stream", () => {
     personaPrompt: "PERSONA",
     turn: [{ role: "user" as const, text: "hi" }],
     knownFacts: [] as KnownFact[],
+    guarded: false,
   };
 
   it("returns sanitized facts from a fake extractor", async () => {

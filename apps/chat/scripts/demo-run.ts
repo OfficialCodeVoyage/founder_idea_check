@@ -222,7 +222,13 @@ async function runScenario(name: keyof typeof SCENARIOS) {
         }),
         onError: (e, stage) => process.stdout.write(`  ! ${stage}: ${e}\n`),
       },
-      { phase: PHASE_ONE, personaPrompt, turn, knownFacts: facts }
+      {
+        phase: PHASE_ONE,
+        personaPrompt,
+        turn,
+        knownFacts: facts,
+        guarded: false,
+      }
     );
     const { inserts, updates } = reconcileFacts(facts, extracted);
     const byKey = new Map(facts.map((f) => [f.key, f]));

@@ -38,7 +38,7 @@ and BLS (v2); every "avoid" source; comparing markets; scheduled re-runs; quotes
 | Spend | `CostAccumulator`, `chargeUsageTo`, `deductCredits`, as in `app/actions/scan-listings.ts::chargeScan` |
 | Source gate, fetch, lane report | `tools/platform/deep-research/deployment-mode.ts::currentDeployment`, `runSignalHarvest`, `createSidecarSignalFetcher`, `describeLanes`, `ResearchLanes` |
 | Why a source was not searched and what to set | the wording of `lib/listings/lane-notes.ts::offNote`, for `RESEARCH_ENABLED_SOURCES` |
-| Stored result; "none" and "unreadable" kept apart | `lib/db/listing-queries.ts` (`toStorableJson`, `UnreadableListingScanError`), `components/listings/latest-scan.ts` |
+| Stored result; "none" and "unreadable" kept apart | `lib/db/listing-queries.ts` (`UnreadableListingScanError`), `lib/db/storable-json.ts::toStorableJson`, `components/listings/latest-scan.ts` |
 | Handing the pick to the idea box | `components/chat/idea-draft.ts::leaveIdeaDraft`, `components/chat/use-start-idea-test.ts::useStartIdeaTest` |
 
 A helper private to a listings file moves to a shared file in the PR that first needs it; both features import it.
@@ -93,17 +93,23 @@ case kept). A failing quote is dropped, never repaired; a candidate left with fe
 the run so the check can be replayed.
 
 ## Data model (PR 3, migration `0057`; CHECKs hand-written per `.claude/rules/db.md`)
+The stored shapes are zod schemas in `lib/idea-finding/types.ts`, parsed on read and before the write.
 - `IdeaFindingRun`: `id`, `createdAt`, `userId` → User (cascade, indexed), `market` (CHECK 1–200 chars), `result` jsonb
-  (plan, checked communities, lanes, quoted signals only, `thinReason`), parsed on read; `spentCents` (CHECK ≥ 0). It is
-  written once, when the run ends, so signals nobody quoted are never stored.
-- `ProblemCandidate`: `id`, `runId` → run (cascade, indexed), `rank` (1–10, unique per run), `problemStatement`,
-  `targetUser`, `quotes` jsonb `[{sourceId, threadId, url, publishedAt, text, speaker, levels}]` (CHECK length ≥ 3),
-  `frequency`/`intensity`/`workarounds`/`wtp` (CHECK 1–5), `rubricScore` (CHECK = their product), `distinctThreads`,
-  `distinctCommunities`, `pickedProjectId` → Project (set null, indexed).
+  (plan, checked communities, lanes, quoted signals only, `leftOut` for the signals over the cap, `thinReason`);
+  `spentCents` (CHECK ≥ 0). It is written once, when the run ends, so signals nobody quoted are never stored.
+- `ProblemCandidate`: `id`, `runId` → run (cascade), `rank` (CHECK 1–10, unique per run; that index serves the cascade),
+  `problemStatement`, `targetUser`, `quotes` jsonb `[{sourceId, threadId, community, url, publishedAt, text, speaker,
+  levels}]` (CHECK a list of ≥ 3), `frequency`/`intensity`/`workarounds`/`wtp` (CHECK 1–5), `rubricScore` (CHECK = their
+  product), `distinctThreads`, `distinctCommunities`, `pickedProjectId` → Project (set null, indexed). `threadId` is
+  required, so a signal that names no thread cannot be quoted. `community` is what `distinctCommunities` counts (null on
+  Hacker News, one community).
+- `Project.startedFromSuggestion` (boolean, default false): this project came from a pick. See rule 4 below.
 - `lib/db/idea-finding-queries.ts` puts the owner in the `WHERE` (join to `IdeaFindingRun.userId`, as
   `getAllMessagesByProjectId` does): not yours and missing are the same answer. `pickCandidate` is the only writer of
-  the new origin: one transaction creates the project and both facts (confidence `MIN_FACT_CONFIDENCE`, 40) and sets
-  `pickedProjectId`; picking again opens that project.
+  the new origin: one transaction creates the project (named by `lib/idea-name.ts::deriveIdeaName` from the statement),
+  writes both facts (confidence `MIN_FACT_CONFIDENCE`, 40), sets the mark and sets `pickedProjectId`. It locks the
+  candidate, so picking again, also at the same moment, returns that project with `created: false`, and the caller opens
+  it without sending a first message. If that project was deleted, a pick makes a new one.
 
 ## Keeping the new origin out of evidence (PR 1, before anything else)
 The origin is a two-value union written out in `lib/phases/types.ts::KnownFactSchema`, `context.ts::StoredFact`,
@@ -123,7 +129,7 @@ Then:
    judge gave, the gap is "the founder's own statement of <key>" and the question asks for the founder's own words: the
    judge's own question may be a yes/no one about the suggestion, whose answer never counts.
 4. The founder's words take over, and only theirs. The project is **guarded**, and then:
-   - `extract.ts::reconcileFacts` stores an extraction, under any key, only when `founder-words.ts::founderWordsFor` finds
+   - `extract.ts::reconcileFacts` stores an extraction, under a guarded key, only when `founder-words.ts::founderWordsFor` finds
      the founder's own words behind it. Each part of the `evidence` (split at an ellipsis; compared after `norm`, without
      case, outer punctuation or a leading "USER:") must stand in the founder's own message. The extractor also reads the
      assistant's reply, so an interviewer repeating the suggestion would otherwise launder it, as that fact or as another.
@@ -134,13 +140,16 @@ Then:
    - `buildExtractionPrompt` says "do not repeat unchanged". When such a fact is present, and only then, it adds: emit
      the founder's restatement even if the value is the same, quote every fact from the founder, and nothing for a bare
      agreement.
-   - **How long it lasts (PR 3, with `pickCandidate`, the first code that can write the origin).** PR 1 passes `guarded`
-     when a stored fact is a suggestion. That ends when the last one is replaced or deleted, and the interviewer has read
-     them all. So for a project that a `ProblemCandidate.pickedProjectId` points to, PR 3 guards **every key until both
-     `problem_statement` and `target_user` are established, and those two keys for good**. Not every key for good: later
-     phases store facts the extractor works out or the founder accepts ("yes, use that" to a drafted positioning), and
-     those would be refused for ever. That PR feeds it to `reconcileFacts` and to the extraction prompt, with tests: both
-     deleted, every key is still guarded; both established, only the two are. Deleting a run must not lift it.
+   - **How long it lasts (PR 3, with `pickCandidate`, the first code that can write the origin).** While a stored fact is
+     a suggestion, every key is guarded. That ends when the last one is replaced or deleted, and the interviewer has read
+     them all. So `pickCandidate` marks the project (`Project.startedFromSuggestion`), and a marked project guards **every
+     key until both `problem_statement` and `target_user` are established, and those two keys for good**. Not every key
+     for good: later phases store facts the extractor works out or the founder accepts ("yes, use that" to a drafted
+     positioning), and those would be refused for ever. `extract.ts::guardedKeys` is the one answer, for `reconcileFacts`
+     and for the extraction prompt. The mark is on the project and not read from `ProblemCandidate.pickedProjectId`,
+     because deleting a run deletes the candidate and must not lift it. Tests: both deleted, every key is still guarded;
+     both established, only the two are; an ordinary project has no guard. It is worked out from the facts as they stand:
+     deleting one of the two in a later phase guards every key again, and that phase cannot write it back.
    - `lib/db/fact-upsert.ts::PROJECT_FACT_UPSERT_SET` never writes `origin`, so the row would stay `idea-finding` and
      BLOCK for ever. It must turn that value into `extracted` and leave the others alone.
    - Correct on the facts screen also works: `correctProjectFact` makes the fact the founder's.
@@ -224,8 +233,9 @@ refused.
 2. **Sidecar:** the options, `thread_id`, `/v1/communities`, `apps/research/README.md`, `THIRD_PARTY-research.md`, the
    route list in `docs/ARCHITECTURE.md`. Requests without the new options behave as today. *Verify:* pytest, no network.
 3. **Storage:** the stored shapes (`types.ts`), both tables, migration `0057`, the queries, `docs/DATABASE.md`,
-   `CONTEXT.md`, and the lasting guard (rule 4). *Verify:* replay; there, another user's id finds nothing and a second pick
-   adds no project; the guard's test.
+   `CONTEXT.md`, and the lasting guard (rule 4). Apply `0057` to a database before this
+   PR's code runs on it: every read of a project selects the new column. *Verify:* replay; there, another user's id finds
+   nothing and a second pick adds no project; the guard's test.
 4. **Pure core:** plan schema, relevance, clustering, `verifyQuote`, `scoreCandidate`, the module's row in
    `docs/ARCHITECTURE.md`. *Verify:* "Done when" 2.
 5. **Run engine:** steps, time limits, model calls, spend, lane report, the flag (off), and

@@ -2,8 +2,8 @@
 
 Everything the app stores lives in one PostgreSQL 17 database with the pgvector extension, reached through Drizzle
 ORM (`apps/chat/lib/db/schema.ts`): accounts, chats, the phase engine's facts and verdicts, personas, simulation
-runs, scans of businesses for sale, and the embeddings that choose which facts a later phase sees. There is no second
-store. The reasons are in [ADR-0002](ADR/0002-postgres-pgvector-for-embeddings.md).
+runs, scans of businesses for sale, market idea-finding runs, and the embeddings that choose which facts a later phase
+sees. There is no second store. The reasons are in [ADR-0002](ADR/0002-postgres-pgvector-for-embeddings.md).
 
 The app needs one setting, `DATABASE_URL`. The Docker Compose stack in this repository starts a Postgres that fits:
 the `pgvector/pgvector:pg17` image on `127.0.0.1:5433`, user and password `postgres`, database `ideacheck`.
@@ -53,7 +53,7 @@ the map.
 | `user`, `session`, `account`, `verification` | better-auth's tables | Lowercase names, owned by the auth library. |
 | `UserCredit` | One spend meter per user, in cents | Starts at 50. Every charge subtracts its estimated cost (`lib/db/credits.ts::deductCredits`). It records spend and never limits it: nothing reads it to refuse a request, it may go below zero, and the UI does not show it. |
 | `UserModelPreference` | Which models a user turned on | |
-| `Project` | One idea a founder is validating | Owns facts, phases, tasks, personas and simulation data; all of those cascade on delete. |
+| `Project` | One idea a founder is validating | Owns facts, phases, tasks, personas and simulation data; all of those cascade on delete. `startedFromSuggestion` is true when the project was created by picking a problem candidate; it is written once and guards the project's facts (below). |
 | `Chat`, `Message`, `Vote` | Conversations | `Chat.projectId` is `ON DELETE SET NULL`: deleting a project keeps its chats. `Message.targetCriterionId` is a user message's criterion target (the exit criterion the founder said it answers), or NULL; it is a claim about intent, not a foreign key, and is not tied to a phase. `Message.annotations` (JSON) is `[]` or NULL, except on an assistant reply the model declined, where the server writes `[{"type":"refusal"}]` (`lib/message-conversion.ts::REFUSAL_ANNOTATION`; never from a client); that reply and the founder message it answers stay on screen but no model reads them again (`lib/thread-utils.ts::withoutRefusedTurns`). |
 | `Part` | One row per message part | Typed, prefix-named columns (`text_*`, `tool_*`, `data_*`, ...) instead of a JSON blob. Seven CHECK constraints (below). |
 | `Document`, `Suggestion` | Artifacts the assistant writes, and edit suggestions | Versioned: the primary key is `(id, createdAt)`, so every save is a new row. Persona documents are `kind = 'persona'` with a `projectId`. |
@@ -65,6 +65,8 @@ the map.
 | `SimulationProfile` | The founder's stated demographics for one simulated person | One row is one agent (a "seat"), not one customer segment. |
 | `SimulationRun` | One persona-simulation run | `usable` has three states: true, false, and NULL for "not assessed". |
 | `ListingScan` | One search of the marketplaces for businesses for sale, with what it found | `projectId` is NULL for a search from the main menu; deleting the project or the user deletes its scans. `result` is JSON, parsed against its schema on every read: a stored scan that no longer parses raises an error and is never reported as "no scan yet" (`lib/db/listing-queries.ts`). `spentCents` is what the scan cost. A scan is never evidence. |
+| `IdeaFindingRun` | One run of market idea finding: the market, what was read and what it cost | Written once, when the run ends, together with its candidates (`lib/db/idea-finding-queries.ts::saveIdeaFindingRun`). `result` is JSON, parsed on every read; a run that no longer parses raises an error and is never reported as "no run yet". It keeps only the posts a candidate quotes, without authors. Deleting the user deletes it. |
+| `ProblemCandidate` | One ranked problem of a run, with its quotes | Unique on `(runId, rank)`; deleting the run deletes it. It has no owner of its own: every query joins its run and compares `userId`. `pickedProjectId` is the project it was picked into, `ON DELETE SET NULL`, so a candidate whose project was deleted can be picked again. Never evidence. |
 
 Personas are not a table of their own. A persona is a `Document` row with `kind = 'persona'`, scoped by
 `Document.projectId` and read through `Document_project_kind_idx`. `Document.messageId` is nullable for them (they
@@ -97,7 +99,15 @@ column is `ON DELETE SET NULL` and is already null for some extractor writes. Se
 `idea-finding` marks a suggestion: market idea finding proposed the fact from public posts, and nobody on the project has
 said it. Such a row is stored but never counted as established. The extraction upsert
 (`lib/db/fact-upsert.ts::PROJECT_FACT_UPSERT_SET`) turns it into `extracted` when the founder's own words replace it, and
-leaves the other two origins as they are. Nothing writes the value yet. See ADR-0007.
+leaves the other two origins as they are. See ADR-0007.
+
+One function writes the value: `lib/db/idea-finding-queries.ts::pickCandidate`. In one transaction it creates the project,
+adds the two suggestions (`problem_statement` and `target_user`, confidence 40), points the candidate at the project and
+sets `Project.startedFromSuggestion`. That mark is what keeps the assistant from turning the suggestions into facts later
+(`lib/phases/extract.ts::guardedKeys`). It is a column on the project, not a lookup of `ProblemCandidate.pickedProjectId`,
+because deleting the run deletes the candidate and must not lift the guard, and because the founder can delete both
+suggestions and leave no trace of them among the facts. Every other way to create a project leaves it false, and nothing
+changes it afterwards.
 
 ### Embeddings
 
@@ -110,7 +120,7 @@ The width is a schema decision: changing it is a migration plus a full re-embed 
 
 ## CHECK constraints
 
-Sixteen CHECK constraints are declared in `schema.ts`. Each one makes a state that would mislead a reader
+Twenty-two CHECK constraints are declared in `schema.ts`. Each one makes a state that would mislead a reader
 unstorable instead of merely discouraged.
 
 | Constraint | Table | Refuses |
@@ -125,6 +135,12 @@ unstorable instead of merely discouraged.
 | `SimulationProfile_text_present` | `SimulationProfile` | A blank handle, gender or country, or an MBTI that is blank rather than NULL. The empty string, not NULL, is the trap: it slips past `?? placeholder` downstream. |
 | `SimulationRun_assessment_coherent` | `SimulationRun` | `usable` NULL without a stated reason, or a reason beside a non-NULL `usable`. |
 | `ListingScan_spent_not_negative` | `ListingScan` | A negative cost for a scan. |
+| `IdeaFindingRun_market_length` | `IdeaFindingRun` | A market that is empty or longer than 200 characters. |
+| `IdeaFindingRun_spent_not_negative` | `IdeaFindingRun` | A negative cost for a run. |
+| `ProblemCandidate_rank_range` | `ProblemCandidate` | A rank outside 1 to 10. |
+| `ProblemCandidate_quotes_enough` | `ProblemCandidate` | Fewer than three quotes, or a `quotes` value that is not a list. |
+| `ProblemCandidate_levels_range` | `ProblemCandidate` | A frequency, intensity, workarounds or willingness-to-pay level outside 1 to 5. |
+| `ProblemCandidate_score_is_product` | `ProblemCandidate` | A `rubricScore` that is not the product of those four levels. |
 
 No unit test talks to a database, so these are checked by replaying the chain on a throwaway database (below).
 
@@ -145,7 +161,7 @@ Rules that have each cost someone time:
 
 - **A migration that needs something drizzle-kit never emits is hand-written, and says so in its header.**
   `0046` creates the `vector` extension. `0048` backfills the ledger from existing phase rows. `0051` adds the seven
-  `Part` constraints. `0052` to `0056` are written to be re-runnable (`IF NOT EXISTS` on tables,
+  `Part` constraints. `0052` to `0057` are written to be re-runnable (`IF NOT EXISTS` on tables,
   columns and indexes, guarded `ADD CONSTRAINT` in `DO` blocks) so they also run on a database that `push` already
   changed.
 - **Split a rename-looking change into two migrations.** One diff that drops one table and creates a similar one
@@ -171,7 +187,7 @@ DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/replay bun run db:migr
 
 Use the pgvector image: plain `postgres` fails at migration `0046`. A value already in the environment wins over
 `.env.local`, so the throwaway `DATABASE_URL` is the one used. Then check the result against the schema: the
-number of CHECK constraints should match the number declared in `schema.ts` (16 today),
+number of CHECK constraints should match the number declared in `schema.ts` (22 today),
 
 ```sql
 SELECT count(*) FROM pg_constraint WHERE contype = 'c' AND connamespace = 'public'::regnamespace;

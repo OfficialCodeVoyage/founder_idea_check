@@ -30,6 +30,7 @@ const activateProjectPhase = vi.fn();
 const backfillFactEmbeddings = vi.fn();
 const getAllMessagesByProjectId = vi.fn();
 const getAllMessagesByChatId = vi.fn();
+const getProjectById = vi.fn();
 const getLanguageModel = vi.fn();
 const getEmbeddingProvider = vi.fn();
 
@@ -48,6 +49,7 @@ vi.mock("@/lib/db/queries", () => ({
     getAllMessagesByChatId(...args),
   getAllMessagesByProjectId: (...args: unknown[]) =>
     getAllMessagesByProjectId(...args),
+  getProjectById: (...args: unknown[]) => getProjectById(...args),
 }));
 
 vi.mock("@/lib/ai/providers", () => ({
@@ -179,6 +181,7 @@ beforeEach(() => {
     { phaseKey: PHASE_ONE.key, status: "active" },
   ]);
   getProjectFacts.mockResolvedValue(storedFacts());
+  getProjectById.mockResolvedValue({ startedFromSuggestion: false });
   // MUST resolve to an object: persistVerdict destructures `attemptNo` from
   // it. Left as undefined, the destructure throws inside the path whose whole
   // job is never to throw, runPostTurnPhasePass's catch converts that into a
@@ -973,6 +976,82 @@ describe("runPostTurnPhasePass / provenance reaches the models", () => {
         .map((f: { key: string; value: string }) => [f.key, f.value])
         .sort((a: string[], b: string[]) => (a[0] < b[0] ? -1 : 1))
     ).toEqual(written);
+  });
+});
+
+/**
+ * ADR-0007: the guard of a project that started from a pick outlives the
+ * suggestions, because the interviewer goes on repeating them once they are
+ * deleted. What says so is the project's own mark, not its facts.
+ */
+describe("runPostTurnPhasePass / the lasting guard of a picked project", () => {
+  const established = storedFacts().filter(
+    (f) => f.key === "problem_statement" || f.key === "target_user"
+  );
+  // What the extractor makes of the ASSISTANT's reply.
+  const repeated = {
+    problem_statement: "Night audit takes hours of manual matching",
+    problem_intensity: "Two to three hours a night",
+  };
+
+  it.each([
+    {
+      what: "both suggestions deleted: every key is still guarded",
+      startedFromSuggestion: true,
+      facts: [],
+      written: [],
+      asksForQuotesOf: "EVERY fact",
+    },
+    {
+      what: "both established: only the two are guarded",
+      startedFromSuggestion: true,
+      facts: established,
+      written: ["problem_intensity"],
+      asksForQuotesOf: "problem_statement and target_user",
+    },
+    {
+      what: "an ordinary project: nothing is guarded",
+      startedFromSuggestion: false,
+      facts: established,
+      written: ["problem_intensity", "problem_statement"],
+      asksForQuotesOf: null,
+    },
+  ])("$what", async (c) => {
+    getProjectById.mockResolvedValue({
+      startedFromSuggestion: c.startedFromSuggestion,
+    });
+    getProjectFacts.mockResolvedValue(c.facts);
+    getAllMessagesByChatId.mockResolvedValue([
+      message("u1", "user", "yes, exactly", null),
+      message("a1", "assistant", Object.values(repeated).join(". "), "u1"),
+    ]);
+    useModels(
+      judgeBody(),
+      JSON.stringify({
+        facts: Object.entries(repeated).map(([key, value]) => ({
+          key,
+          value,
+          confidence: 95,
+          evidence: value,
+        })),
+      })
+    );
+
+    await runPostTurnPhasePass({
+      projectId: PROJECT_ID,
+      userId: OWNER_ID,
+      chatId: CHAT_ID,
+      assistantMessageId: "a1",
+    });
+
+    const { facts } = upsertProjectFacts.mock.calls[0][0];
+    expect(facts.map((f: { key: string }) => f.key).sort()).toEqual(c.written);
+    const rule = "Quote the evidence for ";
+    if (c.asksForQuotesOf === null) {
+      expect(extractorPrompt()).not.toContain(rule);
+    } else {
+      expect(extractorPrompt()).toContain(`${rule}${c.asksForQuotesOf} word`);
+    }
   });
 });
 

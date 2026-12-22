@@ -3,8 +3,8 @@
 ## Status
 Accepted — 2026-12-21. Extends ADR-0003. Enforced by: the CHECK `ProjectFact_origin_known`, the exhaustive `switch` in
 `apps/chat/lib/phases/gate.ts::renderFacts`, and the tests `gate.test.ts` ("a suggestion never counts"), `extract.test.ts`
-("only the founder's words replace a suggestion") and `runtime.test.ts` (the marker reaches the models, and only the
-founder's words are stored) in `apps/chat/lib/phases/`, `apps/chat/lib/db/fact-upsert.test.ts`, and `documents.test.ts` and `handoff.test.ts` in
+("only the founder's words replace a suggestion") and `runtime.test.ts` (the marker reaches the models, only the
+founder's words are stored, and the guard of a picked project lasts) in `apps/chat/lib/phases/`, `apps/chat/lib/db/fact-upsert.test.ts`, and `documents.test.ts` and `handoff.test.ts` in
 `apps/chat/lib/export/`.
 
 ## Context
@@ -26,17 +26,21 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
 - The gate does not rely on the judge obeying that. Suggestions are not in `factCount`, and a criterion whose fact is only
   a suggestion can never be `met`: it drops to `partial`, which BLOCKs, and no tolerance setting lets it through. Its
   question is always "in your own words", never the judge's, whose yes/no question could not be answered in a way that counts.
-- A project that started from a suggestion is guarded: an extraction is stored only when the founder said it, under any
-  key, because the interviewer repeats the suggestion and it would otherwise come back as another fact
+- A project that started from a suggestion is guarded: an extraction under a guarded key is stored only when the founder
+  said it. At first that is every key, because the interviewer repeats the suggestion and it would otherwise come back as another fact
   (`apps/chat/lib/phases/founder-words.ts`). The quoted evidence must stand in the founder's own message, not the
   assistant's (case, outer punctuation and an ellipsis aside), and share a telling word with the extractor's value. Words
   of agreement, quantity and filler are not telling, so "yes, that is exactly the problem" states nothing.
-- What a guarded project stores is the founder's quoted words, not the extractor's rewrite, so a fact never claims more
+- What is stored under a guarded key is the founder's quoted words, not the extractor's rewrite, so a fact never claims more
   than was said. The upsert then changes `idea-finding` to `extracted`. Correct on the facts screen makes the fact the
   founder's.
-- Guarded is true today while any stored fact is a suggestion. The pull request that adds the pick makes it last, from
-  `ProblemCandidate.pickedProjectId`: every key until the problem and the target user are both established, and those two
-  keys for good. Nothing can write the origin before that.
+- The guard lasts. It covers every key until the problem and the target user are both established, and those two keys for
+  good (`apps/chat/lib/phases/extract.ts::guardedKeys`, asked by the extraction prompt and by the code that stores). The
+  stored facts cannot carry it: when the founder deletes both suggestions, the interviewer has read them all the same.
+- What says that a project is guarded is a column on the project, `Project.startedFromSuggestion`. The pick, the only
+  writer of the origin, sets it in the transaction that writes the two suggestions, and nothing sets it back. It is not
+  worked out from `ProblemCandidate.pickedProjectId`: deleting a run deletes its candidates, and must not lift the guard. A
+  project whose mark cannot be read counts as guarded. Whatever copies a project one day must copy the mark.
 - What is built from facts leaves suggestions out: the persona, the simulation, and the count that decides whether a
   project can be exported. Where a suggestion is shown (facts screen, canvas, exported documents) it is marked, and it has
   no confidence band, because its number (40) is the system's.
@@ -49,6 +53,9 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
 - In a guarded project, a fact the extractor works out instead of quoting is refused (a validation score it multiplied, a
   type of evidence it named). The founder says it or enters it. This is why the other keys are released once the problem
   and the target user are established.
+- A founder who deletes one of those two in a later phase guards every key again, and that phase cannot write it back:
+  extraction and "add a fact" both take only the current phase's keys. The founder's own words are still stored there; what
+  the extractor works out is not. The stricter mistake is the one we accept.
 - Facts in a guarded project read as quotes, not as tidy sentences, also in the export.
 - Some agreement still passes: one that repeats a word of the suggestion ("yes, for most hotels"), or one in another
   language than English. What is stored is that sentence and nothing more, and the judge reads it as it stands. A quote cut
@@ -56,4 +63,5 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
 - Pressing Correct and saving the suggested wording unchanged makes it the founder's assertion. ADR-0003 already accepts
   this: it is marked as asserted and weighed as such.
 - The origin value stays in the database once used, so turning the feature off does not remove it.
-- A project with no such fact is unaffected: its prompts, verdicts and exports are byte for byte what they were.
+- A project that did not start from a pick is unaffected: its prompts, verdicts and exports are byte for byte what they
+  were.

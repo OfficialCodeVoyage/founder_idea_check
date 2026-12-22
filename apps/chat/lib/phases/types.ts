@@ -294,6 +294,16 @@ export function countsAsEstablished(fact: {
   return ESTABLISHES_A_FACT[fact.origin ?? "extracted"] === true;
 }
 
+/**
+ * THE TWO FACTS A PICK SUGGESTS (`lib/db/idea-finding-queries.ts`), and so the
+ * two that release a guarded project's other facts once both are established
+ * (`./extract.ts::guardedKeys`). Phase 1 asks for them first.
+ */
+export const SUGGESTED_FACT_KEYS = [
+  "problem_statement",
+  "target_user",
+] as const;
+
 /** A fact as stored / as read back into a prompt. */
 export const KnownFactSchema = z.object({
   key: z.string().regex(FACT_KEY_PATTERN),

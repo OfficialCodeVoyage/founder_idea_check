@@ -893,6 +893,26 @@ def _rate_limited(seconds: float) -> SourceRateLimited:
     return error
 
 
+class TestCommunitiesPause:
+    @pytest.mark.parametrize(
+        ("answer", "seconds"),
+        [(_rate_limited(45.0), 45), (SourceTimeout("hung"), 20)],
+        ids=["429", "timeout"],
+    )
+    def test_a_check_cut_short_by_a_pause_says_how_long_it_lasts(
+        self, market, monkeypatch, answer, seconds
+    ):
+        http, _ = market
+        asked = _upstream(monkeypatch, arctic_shift, answer)
+        body = {"names": ["hotels", "travel"]}
+        first = http.post("/v1/communities", json=body).json()
+        assert (first["ok"], first["retry_after_seconds"]) == (True, seconds)
+        # The next check is stopped by the pause already running, and asks nothing.
+        second = http.post("/v1/communities", json=body).json()
+        assert 0 < second["retry_after_seconds"] <= seconds
+        assert len(asked) == 1
+
+
 class TestRetryAfterSeconds:
     @staticmethod
     def _post(http, options):

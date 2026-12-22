@@ -81,12 +81,15 @@ step that fails ends the run with its name and a reason, and what part of a step
   - quotes are cut from comments, recent posts and HN story text read with `tags: "story"`, so a quoted complaint is
     not the quoter's. On HN a quote is a line that starts with ">"; on Reddit it goes on from such a line to the next
     blank line, and a spoiler line (">!text!<") is not one. Reddit's removal notices are not words either.
+  - a request the archive rejects (400, 404, a 422 that is not a timeout) is `schema-drift` in the keyword-free reads
+    and the community check, not `unavailable`: there is nothing to wait out.
 - **Pace:** the archive is asked one call at a time, community by community in the plan's order, and nothing after 150 s,
-  the check of the names included. After a failure the engine waits what `retry_after_seconds` says, or 60 s when a
-  failure that may pass gives no number, unless the wait would outlast the 150 s. A read that failed while the lane was
-  paused is asked once more, because the pause can have begun in the check and the read was then never sent. A refusal no
-  wait can cure (403, disabled, no credential) ends the lane. HN is read beside it, also one call at a time, and given up
-  after three failures in a row. Communities that were not reached are listed.
+  the check of the names included. A read that was sent is never repeated: after a failure the engine waits what
+  `retry_after_seconds` says, or 60 s when a failure that may pass gives no number, and goes on with the next one. A
+  rejected or unreadable answer (`schema-drift`) needs no wait. When a pause cut the check short, the names left
+  unanswered are checked once more after it, the slow one last; without a pause none is asked again. A wait that would
+  outlast the 150 s, or a refusal no wait can cure (403, disabled, no credential), ends the lane. HN is read beside it,
+  also one call at a time, and given up after three failures in a row. Communities that were not reached are listed.
 - **Time:** plan 20 s, reading 150 s, each use of the embeddings 20 s, classify 45 s, synthesise 40 s: 295 s, and at most
   5 s more for each step whose call does not stop when told. A call that is stopped is charged at the most it can have cost.
 - **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 25 HN hits; the newest

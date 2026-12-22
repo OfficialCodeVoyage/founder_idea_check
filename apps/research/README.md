@@ -125,7 +125,7 @@ the dominant failure, so the lane is polite and bounded:
 - the cool-down is checked again before every subreddit's request, because the
   two queries of a step run at the same time and the other one may have started
   it while this one waited;
-- no request is ever repeated; any other 4xx is a rejected query;
+- no request is ever repeated; in the keyword search any other 4xx is a rejected query;
 - twenty-five seconds for the whole lane.
 
 The lane report shows a plain sentence for each failure, and since it is shown to
@@ -304,9 +304,16 @@ asking and starts the twenty-second pause: the archive's two wordings ("Timeout.
 slow down a bit" and "Query timed out", under any status or inside a 200) and a request
 it never answered. A failure of the keyword-free read while the lane is paused carries
 **`retry_after_seconds`** (whole seconds, at most sixty), read by the app as
-`SignalFailure.retryAfterSeconds`; no other reply has it, so a community check's caller
-learns the wait from its next read, which is refused without asking. The keyword search still pauses only for the first wording, as a 422
-or inside a 200 (`.planning/DEFERRED-BY-BLOCKER.md`, SWEEP-F58 and F59).
+`SignalFailure.retryAfterSeconds`. A community check that ended because of a 429 or a
+timeout, or that a pause already running stopped, carries the same key beside
+`ok: true`. The keyword search still pauses only for the first wording, as a 422 or
+inside a 200 (`.planning/DEFERRED-BY-BLOCKER.md`, SWEEP-F58 and F59).
+
+In the same two, **a request the archive rejects** (HTTP 400, 404, or a 422 that is not
+a timeout) is not an outage: it is `schema-drift`, it starts no pause, and asking again
+will not help. In a community check the rejected name is unanswered; when every request
+the check sent was rejected, the reply is `ok: false`, kind `schema-drift`. The keyword
+search still calls these a rejected query, `unavailable`.
 
 The keyword search **refuses** a query with no subreddits, on purpose: Arctic Shift's
 keyword parameters are documented as working only alongside `subreddit` or
@@ -337,6 +344,7 @@ through `apps/chat/lib/signals/sidecar.ts::createSidecarCommunityCheck`. It sits
       "subreddit": "hotels", "subscribers": 34771},
      {"name": "r/nightaudit", "status": "dropped", "reason": "it has fewer than 1,000 subscribers",
       "subreddit": "nightaudit", "subscribers": 120}]}
+-> {"ok": true, "source_id": "arctic-shift", "communities": [...], "retry_after_seconds": 20}
 -> {"ok": false, "source_id": "arctic-shift", "kind": "disabled", "detail": "..."}
 ```
 

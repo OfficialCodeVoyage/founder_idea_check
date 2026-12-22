@@ -747,6 +747,17 @@ def build_community_url(name: str) -> str:
     return f"{_SUBREDDITS_SEARCH}?{urlencode(params)}"
 
 
+class CommunityAnswers(list):
+    """The answers of one check, one a name and in order.
+
+    `lane_pause` is what is left of the lane's pause, in seconds, when the check
+    ended because of it: after a 429 or a timeout, or with a pause already
+    running. None otherwise.
+    """
+
+    lane_pause: float | None = None
+
+
 def _community(
     status: str, reason: str | None, subreddit: str | None = None, subscribers: int | None = None
 ) -> dict[str, Any]:
@@ -824,6 +835,15 @@ class _ArchiveReportedError(SourceUnavailable):
     and what it sent was an error, not posts) instead of folding it into "could
     not be reached", and so the lane report can say so. Its `detail` is already a
     sentence for the founder: no URL and no body.
+    """
+
+
+class _RejectedRequest(SourceSchemaDrift):
+    """The archive refused a request as it was sent, on a read that sends one
+    request (`_as_rejection`).
+
+    `schema-drift` on the wire and no pause: the archive is not down, the two
+    sides disagree about the request, and waiting does not help.
     """
 
 
@@ -1167,7 +1187,7 @@ class ArcticShiftSource:
             )
             raise with_pause(_recent_failure(subreddit, kind, unasked)) from None
         except SourceError as error:
-            failed = _as_timeout(error)
+            failed = _as_rejection(_as_timeout(error))
             _pause_if_asked(failed, cooldown, clock())
             raise with_pause(_recent_failure(subreddit, kind, failed)) from error
 
@@ -1182,17 +1202,25 @@ class ArcticShiftSource:
         clock: Callable[[], float] = time.monotonic,
         limiter: RateLimiter = ARCTIC_SHIFT_LIMITER,
         cooldown: _Cooldown = ARCTIC_SHIFT_COOLDOWN,
-    ) -> list[dict[str, Any]]:
+    ) -> CommunityAnswers:
         """One answer per proposed name, in order: kept, dropped or unanswered.
 
-        Never raises for a name: a name the archive did not answer about says so
-        itself. One request a name, never repeated. A 429, a timeout or a 403
-        ends the asking, and the names after it are reported as not asked.
+        A name the archive did not answer about says so itself. One request a
+        name, never repeated. A 429, a timeout or a 403 ends the asking, and the
+        names after it are reported as not asked.
+
+        Raises `SourceSchemaDrift` only when the archive rejected every request
+        it was sent (`_as_rejection`): then the check is wrong, not a name.
         """
         deadline = clock() + _COMMUNITY_WALL_TIME_SECONDS
         stopped: str | None = None
+        # Did a 429, a timeout or a pause already running end the asking?
+        paused = False
+        rejection: SourceError | None = None
+        # Did any request get an outcome other than a rejection?
+        accepted = False
         judged: dict[str, dict[str, Any]] = {}
-        answers: list[dict[str, Any]] = []
+        answers = CommunityAnswers()
 
         for name in names:
             bare = _COMMUNITY_PREFIX.sub("", name.strip())
@@ -1208,6 +1236,7 @@ class ArcticShiftSource:
                         f"not asked: the archive {_PROBLEM_WORDS[cooldown.reason]} a moment "
                         f"ago and is left alone for another {left:.0f} s"
                     )
+                    paused = True
                     judged[key] = _community("unanswered", stopped)
                 else:
                     url = build_community_url(bare)
@@ -1217,8 +1246,14 @@ class ArcticShiftSource:
                         stopped = "not asked: the time for this check ran out"
                         judged[key] = _community("unanswered", stopped)
                     except SourceError as caught:
-                        error = _as_timeout(caught)
+                        error = _as_rejection(_as_timeout(caught))
                         _pause_if_asked(error, cooldown, clock())
+                        if isinstance(error, _RejectedRequest):
+                            rejection = error
+                        else:
+                            accepted = True
+                        if isinstance(error, SourceRateLimited | _UpstreamTimeout):
+                            paused = True
                         if isinstance(error, SourceBlocked | SourceRateLimited | _UpstreamTimeout):
                             stopped = f"not asked, after this: {error.detail}"
                         judged[key] = _community(
@@ -1228,8 +1263,17 @@ class ArcticShiftSource:
                             else error.detail,
                         )
                     else:
+                        accepted = True
                         judged[key] = judge_community(bare, payload)
             answers.append({"name": name, **judged[key]})
+
+        if rejection is not None and not accepted:
+            raise _RejectedRequest(
+                f"Arctic Shift did not check the community names: {rejection.detail}. "
+                "That says nothing about whether they exist."
+            )
+        if paused:
+            answers.lane_pause = cooldown.remaining(clock()) or None
         return answers
 
 
@@ -1248,6 +1292,26 @@ def _as_timeout(error: SourceError) -> SourceError:
     if isinstance(origin, SourceTimeout) or _is_overload(said) or "timed out" in said.lower():
         return _UpstreamTimeout("the archive could not answer in time")
     return error
+
+
+#: Statuses that say the archive will not take this request however often it is
+#: sent. A 403 and a 429 are not among them, and a 422 can also be a timeout.
+_REJECTED_STATUSES = frozenset((400, 404, 422))
+
+
+def _as_rejection(error: SourceError) -> SourceError:
+    """PURE. For the reads that send one request, after `_as_timeout`: a request
+    the archive rejects is `_RejectedRequest`, not an archive that is down.
+
+    The keyword search keeps `_normalise`'s "rejected the query", so that it
+    answers as it did.
+    """
+    if isinstance(error, _UpstreamTimeout) or error.status not in _REJECTED_STATUSES:
+        return error
+    return _RejectedRequest(
+        f"the archive rejected the request as it was sent (HTTP {error.status}), "
+        "which asking again will not change"
+    )
 
 
 def _pause_if_asked(error: SourceError, cooldown: _Cooldown, now: float) -> None:

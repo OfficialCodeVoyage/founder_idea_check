@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -110,7 +109,6 @@ export function IdeaStart({
   const { data: session, isPending: isSessionPending } = useSession();
   const isSignedIn = Boolean(session?.user);
   const startIdeaTest = useStartIdeaTest(chatId);
-  const router = useRouter();
   const isMobile = useIsMobile();
 
   const hasText = description.trim().length > 0;
@@ -143,13 +141,15 @@ export function IdeaStart({
       }
       toast.info(message, {
         action: {
-          label: "Open the project",
-          onClick: () => router.push(`/project/${projectId}`),
+          label: "Open it in a new tab",
+          // Not in this one: the box, with what they wrote, would go.
+          onClick: () =>
+            window.open(`/project/${projectId}`, "_blank", "noopener"),
         },
         duration: 10_000,
       });
     }
-  }, [description, isSignedIn, pick, router, startIdeaTest]);
+  }, [description, isSignedIn, pick, startIdeaTest]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

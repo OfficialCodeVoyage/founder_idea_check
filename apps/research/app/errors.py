@@ -42,6 +42,11 @@ class SourceError(Exception):
     #: URL can contain any word a query had. It never reaches the wire.
     body: str | None = None
 
+    #: Seconds this sidecar's own pause on the source still has to run, on the
+    #: reads that report it. `main.py` sends it as `retry_after_seconds`. Not
+    #: `retry_after`, which is what the host asked for, before any cap.
+    lane_pause: float | None = None
+
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
         self.detail = detail
@@ -76,6 +81,18 @@ class SourceUnavailable(SourceError):
     kind = "unavailable"
 
 
+class SourceTimeout(SourceUnavailable):
+    """The host did not answer within the time this service gave it.
+
+    Still `unavailable` on the wire. Its own class so that a lane can tell a host
+    that hangs, which should be left alone for a while, from one that refused.
+    """
+
+    #: The seconds it was given, when a lane wants to tell a host that hangs from a
+    #: request that got only what was left of the lane's own time.
+    allowed: float | None = None
+
+
 class SourceDisabled(SourceError):
     """The deployment's gate refused this source.
 
@@ -95,6 +112,19 @@ class SourceMissingCredential(SourceError):
     """
 
     kind = "missing-credential"
+
+
+class SourceBadOption(SourceError):
+    """The request carries a `SignalRequest.options` value the adapter does not
+    accept, or a date it cannot read.
+
+    REFUSED, NEVER IGNORED: an option that is silently dropped runs a different
+    search from the one asked for and reports it as the answer. `schema-drift`
+    on the wire, because the caller and the sidecar disagree about the contract
+    and the fix is a code change, not a retry.
+    """
+
+    kind = "schema-drift"
 
 
 class SourceSchemaDrift(SourceError):

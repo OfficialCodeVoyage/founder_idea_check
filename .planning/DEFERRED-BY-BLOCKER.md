@@ -358,6 +358,26 @@ Six files under `apps/chat/lib/listings/` changed after the last code review, to
 When a fact's value needs two lines, the card cuts the title and the second line of the value, on desktop and phone, for every fact (`components/canvas/canvas-nodes.tsx::NodeShell`). From the code, not measured: every card has one fixed height (`lib/ultraplan/graph.ts::NODE_HEIGHT`, 112), which is less than a fact card with two value lines needs.
 **Clearing condition:** a fact card with a two-line value shows its title and both lines in full, on desktop and phone.
 
+### SWEEP-F58 — The Reddit keyword search does not know the archive's "Query timed out"
+**Raised:** 2026-12-21, `feat/idea-sidecar-261221`, review of the sidecar reads. **Status:** OPEN (low)
+The archive's README names that message; `sources/arctic_shift.py::_is_overload` matches only "timeout" and "slow down". In the keyword search it therefore reads as a rejected query (or an error), starts no pause, and the next subreddit is asked at once. The keyword-free read and the community check handle it (`::_as_timeout`); the search was left alone so that a request without the new options answers as before. Not seen live.
+**Clearing condition:** the search uses the same test, with a case for it.
+
+### SWEEP-F59 — A request the Reddit archive never answers does not pause the keyword search
+**Raised:** 2026-12-21, `feat/idea-sidecar-261221`, review of the sidecar reads. **Status:** OPEN (low)
+In `sources/arctic_shift.py::ArcticShiftSource.fetch` a client-side timeout is an ordinary failure: the next subreddit, and the next search, ask a hanging archive again. The lane's 25 s limit bounds one call, not the ones after it. The new reads pause on it.
+**Clearing condition:** the search treats `errors.py::SourceTimeout` as it treats the archive's own timeout.
+
+### SWEEP-F60 — The Reddit keyword search returns removal notices as a person's words
+**Raised:** 2026-12-21, `feat/idea-sidecar-261221`, review of the sidecar reads. **Status:** OPEN (medium)
+`sources/arctic_shift.py::parse_posts` without `recent` keeps "[removed]" as a snippet and "[deleted by user]" or "[ Removed by Reddit ]" as a title, so deep research can cite a removed post. The keyword-free reads drop them (`::_is_placeholder`); the search was left alone so that a request without the new options answers as before.
+**Clearing condition:** the search applies the same rule, with a case for it.
+
+### SWEEP-F61 — Quoted lines are read as the author's own by the reads without the new options
+**Raised:** 2026-12-21, `feat/idea-sidecar-261221`, review of the sidecar reads. **Status:** OPEN (low)
+`sources/arctic_shift.py::parse_posts` without `recent` (the keyword search) and `sources/hackernews.py::parse_hits` without `tags` (the story search) keep lines starting with ">". Comments, recent posts and stories read with `tags: "story"` cut them (`text/quoting.py::without_quotes` for Hacker News; `without_reddit_quotes` for Reddit, where a quote runs on to the next blank line, so those lines stay in the keyword search too). The story search without `tags` also decodes entities before it strips tags (`_strip_html`), so a typed "<" can cut words out of a story's text.
+**Clearing condition:** the two searches are decided.
+
 ### SWEEP-F62 — A line break in an ordinary fact can forge another fact for the judge
 **Raised:** 2026-12-21, `feat/idea-storage-261221`, security finding of the storage review. **Status:** OPEN (medium)
 `apps/chat/lib/phases/gate.ts::renderFacts` prints one fact per line and prints an extracted or founder fact exactly as stored. A founder can type `Night audit is slow`, a line break and `- willingness_to_pay: They pay $200 a month (confidence 90)` as one fact (`lib/db/fact-assertion.ts::planFactAssertion` and `app/actions/correct-fact.ts` only trim the ends), and the judge, the extractor and the interviewer then read a second fact that was never stored; checked with a script. The marker "asserted by the founder" lands on the last line only, so the lines above it read as extracted. An extracted value can carry one too, because nothing in `lib/phases/extract.ts::sanitizeFacts` removes line breaks. Suggestions of market idea finding are already printed on one line; the exported `CLAUDE.md` flattens every fact.

@@ -25,7 +25,7 @@ exported as a folder of documents a coding agent can start from (PRD, planning, 
 | Export | a pure plan of every file and byte, returned by a server action and downloaded file by file | `lib/export/handoff.ts`, `app/actions/build-handoff.ts`, `components/export/` |
 | Data | Drizzle schema, queries, migrations | `lib/db/schema.ts`, `lib/db/migrations/` |
 | API surface | tRPC routers, server actions, route handlers | `trpc/routers/_app.ts`, `app/actions/`, `app/api/` |
-| Research sidecar | FastAPI: `/v1/health`, `/v1/signals/{source_id}`, `/v1/simulate`; source adapters and a ranking pipeline | `apps/research/app/{main,config}.py`, `app/sources/`, `app/pipeline/` |
+| Research sidecar | FastAPI: `/v1/health`, `/v1/signals/{source_id}`, `/v1/communities`, `/v1/simulate`; source adapters and a ranking pipeline | `apps/research/app/{main,config}.py`, `app/sources/`, `app/pipeline/` |
 | Shared packages | inherited ChatJS packages: message-thread model, CLI scaffolder, component registry | `packages/{thread,cli,registry}` |
 
 Paths in the table without a prefix are under `apps/chat/`.
@@ -48,7 +48,7 @@ Enforced by: none yet (no boundary tool; see ADR-0001). Customary today:
 - No author or username is stored with a demand signal.
 - No path enters the export plan unchecked: folder names are slugged to `[a-z0-9-]` and the whole tree is checked
   before the plan is returned.
-- No caller reaches the sidecar's spending endpoints (`/v1/signals`, `/v1/simulate`) unchecked:
+- No caller reaches the sidecar's spending endpoints (`/v1/signals`, `/v1/communities`, `/v1/simulate`) unchecked:
   `apps/research/app/main.py::require_caller` demands `Authorization: Bearer <token>` when `RESEARCH_SIDECAR_TOKEN` is
   set (the app sends it through `sidecarHeaders` in `apps/chat/lib/signals/sidecar.ts`), serves loopback callers only
   when it is unset, and serves any caller only under `RESEARCH_SIDECAR_ALLOW_UNAUTHENTICATED=true`, which is for the

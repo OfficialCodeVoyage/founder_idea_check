@@ -34,6 +34,7 @@ const SidecarSignalSchema = z.object({
   published_at: z.string().nullable(),
   engagement: z.number(),
   relevance: z.number(),
+  thread_id: z.string().optional(),
 });
 
 const SidecarOkSchema = z.object({
@@ -48,6 +49,7 @@ const SidecarFailureSchema = z.object({
   /** Mirrors `SignalFailureKind`. Validated against it below, not trusted. */
   kind: z.string(),
   detail: z.string(),
+  retry_after_seconds: z.number().optional(),
 });
 
 const SidecarResponseSchema = z.union([SidecarOkSchema, SidecarFailureSchema]);
@@ -99,9 +101,15 @@ export function classifySidecarStatus(status: number): SignalFailureKind {
 function failure(
   sourceId: SignalSourceId,
   kind: SignalFailureKind,
-  detail: string
+  detail: string,
+  retryAfterSeconds?: number
 ): SignalFetchOutcome {
-  const value: SignalFailure = { kind, sourceId, detail };
+  const value: SignalFailure = {
+    kind,
+    sourceId,
+    detail,
+    ...(retryAfterSeconds ? { retryAfterSeconds } : {}),
+  };
   return { ok: false, failure: value };
 }
 
@@ -137,7 +145,12 @@ export function parseSignalResponse(
   }
 
   if (!body.ok) {
-    return failure(descriptor.id, normalizeFailureKind(body.kind), body.detail);
+    return failure(
+      descriptor.id,
+      normalizeFailureKind(body.kind),
+      body.detail,
+      body.retry_after_seconds
+    );
   }
 
   return {
@@ -152,6 +165,7 @@ export function parseSignalResponse(
       publishedAt: s.published_at,
       engagement: s.engagement,
       relevance: s.relevance,
+      ...(s.thread_id ? { threadId: s.thread_id } : {}),
     })),
   };
 }

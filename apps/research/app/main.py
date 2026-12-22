@@ -7,6 +7,20 @@ are written and tested against it:
     <- {"ok": true,  "source_id": "...", "signals": [...]}
      | {"ok": false, "source_id": "...", "kind": "...", "detail": "..."}
 
+A failure of a keyword-free read while its source is paused also carries
+`retry_after_seconds`, and so does the reply of a community check that a 429, a
+timeout or a pause already running cut short.
+
+A signal may carry `thread_id`, only when the request's options asked for a read
+that names threads. A second route says which proposed subreddits are real (the
+app does not call it yet):
+
+    POST /v1/communities   {"names": ["..."]}
+    <- {"ok": true,  "source_id": "arctic-shift",
+        "communities": [{"name", "status": "kept" | "dropped" | "unanswered",
+                         "reason", "subreddit", "subscribers"}]}
+     | {"ok": false, "source_id": "arctic-shift", "kind": "...", "detail": "..."}
+
 NOTE THE STATUS CODE. An upstream failure — a 403 from an archive, a blocked
 DuckDuckGo ladder — comes back as HTTP 200 with `ok: false`, NOT as a 5xx. The
 sidecar succeeded at its job, which was to try the source and report honestly
@@ -22,6 +36,8 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
+from dataclasses import replace
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -34,6 +50,7 @@ from .pipeline import dedupe, fusion, grounding, rerank
 from .schema import Candidate, QueryPlan, SourceItem, SubQuery, to_demand_signal
 from .simulation import personas as persona_lib
 from .simulation.oasis_runner import SimulationUnavailable, run_simulation
+from .sources.arctic_shift import MAX_COMMUNITY_NAMES
 from .sources.base import SourceQuery
 from .sources.registry import ALL_DESCRIPTORS, find_descriptor, resolve_permitted_source
 
@@ -50,9 +67,10 @@ log = logging.getLogger("research.sidecar")
 # WHO MAY SPEND THIS PROCESS'S KEYS.
 #
 # `/v1/simulate` spends `OPENAI_API_KEY` and `/v1/signals` spends `GITHUB_TOKEN`
-# (and is an open search proxy besides), so both require a caller this process
-# trusts. `/v1/health` stays open: it reports names and gate positions, never a
-# value, and it is what an operator reads to find out why a call was refused.
+# (and is an open search proxy besides, as `/v1/communities` is), so all three
+# require a caller this process trusts. `/v1/health` stays open: it reports names
+# and gate positions, never a value, and it is what an operator reads to find out
+# why a call was refused.
 #
 # THE RULE, in order:
 #   1. `RESEARCH_SIDECAR_TOKEN` set -> every caller must send
@@ -239,6 +257,10 @@ class SignalRequest(BaseModel):
     options: dict[str, Any] = Field(default_factory=dict)
 
 
+class CommunitiesRequest(BaseModel):
+    names: list[str] = Field(min_length=1, max_length=MAX_COMMUNITY_NAMES)
+
+
 class SimulationRequest(BaseModel):
     personas: list[dict[str, Any]] = Field(max_length=MAX_SIMULATION_PERSONAS)
     pitch: str = Field(min_length=1, max_length=MAX_SIMULATION_PITCH_CHARS)
@@ -260,8 +282,16 @@ class SimulationRequest(BaseModel):
         return personas
 
 
-def _failure(source_id: str, kind: str, detail: str) -> dict:
-    return {"ok": False, "source_id": source_id, "kind": kind, "detail": detail}
+def _with_pause(reply: dict, pause: float | None) -> dict:
+    if pause:
+        # Whole seconds, rounded up: a caller that waits this long is not early.
+        reply["retry_after_seconds"] = math.ceil(round(pause, 3))
+    return reply
+
+
+def _failure(source_id: str, kind: str, detail: str, *, pause: float | None = None) -> dict:
+    reply = {"ok": False, "source_id": source_id, "kind": kind, "detail": detail}
+    return _with_pause(reply, pause)
 
 
 @app.get("/v1/health")
@@ -323,7 +353,7 @@ def fetch_signals(source_id: str, request: SignalRequest) -> dict:
     try:
         items = source.fetch(query)
     except SourceError as error:
-        return _failure(source_id, error.kind, error.detail)
+        return _failure(source_id, error.kind, error.detail, pause=error.lane_pause)
     except Exception as error:
         # An adapter that raises something other than a SourceError has violated
         # its contract. Reported as `schema-drift` rather than `unavailable`
@@ -342,6 +372,75 @@ def fetch_signals(source_id: str, request: SignalRequest) -> dict:
     }
 
 
+@app.post("/v1/communities", dependencies=[Depends(require_caller)])
+def communities(request: CommunitiesRequest) -> dict:
+    """Which of the proposed subreddits are real communities worth reading.
+
+    It asks the Reddit archive, so it sits behind the same gate as the
+    `arctic-shift` lane, and a refusal reads like that lane's.
+    """
+    try:
+        source = resolve_permitted_source("arctic-shift", SETTINGS)
+    except SourceError as error:
+        return _failure("arctic-shift", error.kind, error.detail)
+
+    try:
+        answers = source.check_communities(request.names)
+    except SourceError as error:
+        return _failure("arctic-shift", error.kind, error.detail)
+    except Exception as error:
+        return _failure(
+            "arctic-shift",
+            "schema-drift",
+            f"the community check raised {type(error).__name__}: {error}",
+        )
+    reply = {"ok": True, "source_id": "arctic-shift", "communities": answers}
+    return _with_pause(reply, answers.lane_pause)
+
+
+#: The similarity at which `dedupe.dedupe_items` calls two items one (its default).
+_NEAR_DUPLICATE = 0.7
+
+
+def _apart(one: SourceItem, other: SourceItem) -> bool:
+    """Two conversations or two people, so that being alike does not make them one."""
+    return bool(
+        (one.thread_id and other.thread_id and one.thread_id != other.thread_id)
+        or (one.author and other.author and one.author != other.author)
+    )
+
+
+def _dedupe(items: list[SourceItem]) -> list[SourceItem]:
+    """Near-duplicates out, the first of each kept.
+
+    A read that names no thread is compared as it always was
+    (`dedupe.dedupe_items`). One that does is evidence of who says what: a
+    comment is compared on its body alone (its title names the thread or the
+    community), and items from different threads or different people are one
+    only when their words are the same. "The night audit takes three hours" and
+    "... two hours" from two people are two people with the problem.
+    """
+    if not any(item.thread_id for item in items):
+        return dedupe.dedupe_items(items)
+
+    kept: list[tuple[SourceItem, str, Any]] = []
+    for item in items:
+        compared = (
+            replace(item, title="", container=None, author=None) if item.title_is_context else item
+        )
+        words = dedupe.normalize_text(f"{compared.title} {compared.body}")
+        # The vendored module's own prepared form, so "alike" means what it means there.
+        shape = dedupe._PreparedText(dedupe.item_text(compared))
+        if not any(
+            bool(words) and words == other_words
+            if _apart(item, other)
+            else dedupe.prepared_similarity(shape, other_shape) >= _NEAR_DUPLICATE
+            for other, other_words, other_shape in kept
+        ):
+            kept.append((item, words, shape))
+    return [item for item, _, _ in kept]
+
+
 def _pipeline(items: list[SourceItem], source: Any, request: SignalRequest) -> list[Candidate]:
     """Score, dedupe, fuse, ground. Pure functions, called in one place."""
     descriptor = source.descriptor
@@ -353,7 +452,7 @@ def _pipeline(items: list[SourceItem], source: Any, request: SignalRequest) -> l
         )
         item.engagement_score = rerank.engagement_score(item.engagement)
 
-    items = dedupe.dedupe_items(items)
+    items = _dedupe(items)
 
     plan = QueryPlan(
         raw_topic=request.query,

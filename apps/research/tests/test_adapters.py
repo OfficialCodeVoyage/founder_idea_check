@@ -17,6 +17,7 @@ from app.errors import (
     SourceError,
     SourceRateLimited,
     SourceSchemaDrift,
+    SourceTimeout,
     SourceUnavailable,
 )
 from app.http import _classify, _is_private_http, get_json
@@ -1916,6 +1917,25 @@ class TestArcticShiftRecentParsing:
         )
         assert post.snippet == post.title
 
+    def test_no_username_and_no_moderator_message_comes_back(self, monkeypatch):
+        comments = [
+            _comment_row(id="a", body="Hello u/jane_doe, thank you", distinguished="moderator"),
+            _comment_row(id="b", body="As /u/jane_doe said, audits drag. See reddit.com/user/jane_doe"),
+        ]
+        archive = _Archive({"data": comments})
+        [kept] = _read(monkeypatch, archive)
+        assert kept.body == "As [user] said, audits drag. See reddit.com/[user]"
+        assert "distinguished" in archive.params[0]["fields"][0].split(",")
+
+        posts = [
+            _arctic_row(id="p1", title="Weekly rules thread", distinguished="moderator"),
+            _arctic_row(id="p2", title="u/jane_doe is right about audits", selftext=""),
+        ]
+        archive = _Archive({"data": posts})
+        [post] = _read(monkeypatch, archive, _recent_query(_recent_options(kind="posts")))
+        assert post.title == post.snippet == "[user] is right about audits"
+        assert "distinguished" in archive.params[0]["fields"][0].split(",")
+
     def test_a_community_whose_comments_were_all_taken_down_is_empty_not_drifted(
         self, monkeypatch
     ):
@@ -1978,6 +1998,37 @@ class TestArcticShiftRecentFailures:
         with pytest.raises(SourceUnavailable):
             _read(monkeypatch, archive, clock=clock, cooldown=cooldown)
         assert len(archive.urls) == 1
+
+    @pytest.mark.parametrize("status", [408, 504, 522, 524])
+    def test_a_gateway_timeout_is_a_timeout_whatever_its_page_says(self, monkeypatch, status):
+        page = _http_error(SourceUnavailable, status, f"HTTP {status}", body="Gateway Time-out")
+        clock, cooldown = _Clock(), arctic_shift._Cooldown()
+        with pytest.raises(SourceUnavailable) as caught:
+            _read(monkeypatch, _Archive(page), clock=clock, cooldown=cooldown)
+        assert caught.value.lane_pause == arctic_shift._TIMEOUT_COOLDOWN_SECONDS
+
+        archive = _Archive(page)
+        answers = _check(monkeypatch, archive, ["hotels", "motels", "inns"])
+        assert len(archive.urls) == 1
+        assert answers.lane_pause == arctic_shift._TIMEOUT_COOLDOWN_SECONDS
+
+    def test_a_request_cut_short_by_the_check_itself_starts_no_pause(self, monkeypatch):
+        # An archive that answers everything, in 4.5 s: the ninth name has 4 s left.
+        clock, cooldown = _Clock(), arctic_shift._Cooldown()
+
+        def slow(url, *, timeout, **_):
+            clock.now += min(timeout, 4.5)
+            if timeout < 4.5:
+                raise SourceTimeout("Timed out")
+            return _listing(parse_qs(urlsplit(url).query)["subreddit"][0])
+
+        names = [f"hotels{n}" for n in range(10)]
+        answers = _check(monkeypatch, slow, names, clock=clock, cooldown=cooldown)
+        assert [answer["status"] for answer in answers] == ["kept"] * 8 + ["unanswered"] * 2
+        assert "time for this read ran out" in answers[8]["reason"]
+        assert "time for this check ran out" in answers[9]["reason"]
+        assert answers.lane_pause is None
+        assert cooldown.remaining(clock()) == 0
 
     def test_a_read_the_limiter_cannot_serve_in_time_says_it_was_not_asked(self, monkeypatch):
         class Busy:
@@ -2332,8 +2383,6 @@ _OUT_OF_TIME_IDS = ["read-timeout", "connect-timeout", "422-said", "500-said", "
 class TestAHangingArchive:
     @pytest.mark.parametrize("answer", _OUT_OF_TIME[:2], ids=_OUT_OF_TIME_IDS[:2])
     def test_a_client_side_timeout_has_a_class_of_its_own(self, monkeypatch, answer):
-        from app.errors import SourceTimeout
-
         _urlopen(monkeypatch, answer())
         with pytest.raises(SourceTimeout) as caught:
             get_json("https://example.test/x")
@@ -2381,6 +2430,8 @@ _NOTICES = [
     "[ Removed by Reddit ]",
     "[removed  by reddit]",
     "[ Removed by Reddit in response to a copyright notice. ]",
+    "[ Removed by Reddit on account of violating the [content policy](/help/contentpolicy). ]",
+    "[ Removed by moderator ]",
     "[ removed ]",
 ]
 

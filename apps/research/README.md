@@ -274,9 +274,13 @@ author's own and stays. On Hacker News it is the one line, since a single line b
 separates paragraphs there.
 
 **Removal notices** ("[removed]", "[deleted]", "[deleted by user]", "[ Removed by
-Reddit ]" and its longer forms, whatever the case or spacing) are not words in these
-reads. A recent post whose title is one and whose text is empty or one is dropped; if
+moderator ]", "[ Removed by Reddit ]" and its longer forms, whatever the case or
+spacing) are not words in these reads. A recent post whose title is one and whose text is empty or one is dropped; if
 its text survived, it is titled "Post in r/name".
+
+**Usernames and moderators.** The keyword-free read takes every `u/name` out of a text
+("[user]" stands there) and leaves out what a moderator, AutoModerator or Reddit posted
+as such (`distinguished`).
 
 The keyword search still carries quoted lines and notices as they come, and the story
 search without `tags` still carries quoted lines (`.planning/DEFERRED-BY-BLOCKER.md`,
@@ -301,8 +305,9 @@ was nothing.
 
 For this read and the community check, **every way of running out of time** ends the
 asking and starts the twenty-second pause: the archive's two wordings ("Timeout. Maybe
-slow down a bit" and "Query timed out", under any status or inside a 200) and a request
-it never answered. A failure of the keyword-free read while the lane is paused carries
+slow down a bit" and "Query timed out", under any status or inside a 200), a timeout
+status (408, 504, 522, 524) and a request it never answered. A request that this service
+cut off after less than ten seconds, because its own time ran out, starts no pause. A failure of the keyword-free read while the lane is paused carries
 **`retry_after_seconds`** (whole seconds, at most sixty), read by the app as
 `SignalFailure.retryAfterSeconds`. A community check that ended because of a 429 or a
 timeout, or that a pause already running stopped, carries the same key beside

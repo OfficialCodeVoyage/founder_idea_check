@@ -1,4 +1,6 @@
+import type { AskModel, ModelCall } from "@/lib/ai/model-call";
 import type { DeploymentMode } from "@/lib/signals/types";
+import { TimeLimitError, withTimeLimit } from "@/lib/utils/time-limit";
 import {
   brokenConnectionNote,
   offNote,
@@ -7,7 +9,6 @@ import {
   unreadableNote,
 } from "./lane-notes";
 import { judgeListings } from "./match";
-import type { AskListingModel, ListingModelCall } from "./model-call";
 import { planListingSearch } from "./plan";
 import { decideListingGate, isModelSafe, LISTING_SOURCES } from "./sources";
 import {
@@ -77,44 +78,6 @@ export const SCAN_TIME_LIMITS: ScanTimeLimits = {
   graceMs: 5000,
 };
 
-class TimeLimitError extends Error {
-  constructor(limitMs: number) {
-    super(`gave no answer within ${limitMs} ms`);
-    this.name = "TimeLimitError";
-  }
-}
-
-/**
- * Runs `run`, tells it to stop at `limitMs`, and rejects `graceMs` later whether
- * or not it listened. The second half is what keeps the scan's promise: a
- * connection that ignores its signal cannot hold the others' results.
- */
-async function withTimeLimit<T>({
-  limitMs,
-  graceMs,
-  run,
-}: {
-  limitMs: number;
-  graceMs: number;
-  run: (abortSignal: AbortSignal) => Promise<T>;
-}): Promise<T> {
-  const controller = new AbortController();
-  const stop = setTimeout(() => controller.abort(), limitMs);
-  let giveUp: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_resolve, reject) => {
-    giveUp = setTimeout(
-      () => reject(new TimeLimitError(limitMs)),
-      limitMs + graceMs
-    );
-  });
-  try {
-    return await Promise.race([run(controller.signal), expired]);
-  } finally {
-    clearTimeout(stop);
-    clearTimeout(giveUp);
-  }
-}
-
 /** Where a fault was met, for the caller's log. */
 export type ScanProblem =
   | { stage: "plan" | "match" }
@@ -122,8 +85,8 @@ export type ScanProblem =
 
 export type ListingScanDeps = {
   adapters: Readonly<Record<ListingSourceId, ListingAdapter>>;
-  planCall: ListingModelCall;
-  matchCall: ListingModelCall;
+  planCall: ModelCall;
+  matchCall: ModelCall;
   /** Every fault the scan recovered from. The founder sees a sentence instead. */
   onProblem?: (error: unknown, problem: ScanProblem) => void;
   timeLimits?: ScanTimeLimits;
@@ -311,7 +274,7 @@ async function matchListings({
   idea: string;
   keywords: readonly string[];
   /** Null when the plan call already failed: the model is not asked again. */
-  ask: AskListingModel | null;
+  ask: AskModel | null;
   onProblem: (error: unknown) => void;
 }): Promise<Matching> {
   const byWords = (candidates: readonly Listing[]) =>
@@ -432,7 +395,7 @@ export async function runListingScan(
   }
 
   const limited =
-    (call: ListingModelCall, limitMs: number): AskListingModel =>
+    (call: ModelCall, limitMs: number): AskModel =>
     (request) =>
       withTimeLimit({
         limitMs,

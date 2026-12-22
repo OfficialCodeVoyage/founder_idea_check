@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type AskListingModel, asPromptData } from "./model-call";
+import { type AskModel, asPromptData } from "@/lib/ai/model-call";
 import type { ModelSafeListing } from "./sources";
 import type { MatchedListing } from "./types";
 
@@ -153,7 +153,7 @@ export type ListingJudgement = {
 /** Never throws: a batch that fails is reported and comes back unjudged. */
 export async function judgeListings(
   deps: {
-    ask: AskListingModel;
+    ask: AskModel;
     onProblem: (error: unknown) => void;
   },
   { idea, listings }: { idea: string; listings: readonly ModelSafeListing[] }

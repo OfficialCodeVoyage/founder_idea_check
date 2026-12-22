@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type AskListingModel, asPromptData } from "./model-call";
+import { type AskModel, asPromptData } from "@/lib/ai/model-call";
 import {
   type ListingPlan,
   type ListingSearch,
@@ -95,7 +95,7 @@ export type PlannedSearch = { plan: ListingPlan; plannedBy: "model" | "words" };
  */
 export async function planListingSearch(
   deps: {
-    ask: AskListingModel;
+    ask: AskModel;
     onProblem: (error: unknown) => void;
   },
   search: ListingSearch

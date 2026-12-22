@@ -6,8 +6,8 @@ import { z } from "zod";
 import { getLanguageModel } from "@/lib/ai/providers";
 import { auth } from "@/lib/auth";
 import { config } from "@/lib/config";
+import { chargeSpend } from "@/lib/credits/charge-spend";
 import { CostAccumulator } from "@/lib/credits/cost-accumulator";
-import { deductCredits } from "@/lib/db/credits";
 import { insertListingScan } from "@/lib/db/listing-queries";
 import { getProjectById } from "@/lib/db/queries";
 import { env } from "@/lib/env";
@@ -99,41 +99,6 @@ function recordFlippaRun(cost: CostAccumulator, rows: number | null) {
   );
 }
 
-/**
- * Charges what the scan spent and answers with the cents. NEVER THROWS: a failed
- * charge is logged, and the founder still gets the scan it paid for. The cents
- * are returned even then, because they were spent.
- */
-async function chargeScan(
-  userId: string,
-  cost: CostAccumulator
-): Promise<number> {
-  let spentCents = 0;
-  try {
-    const { cents, unpriced } = await cost.settle();
-    spentCents = cents;
-    if (unpriced.length > 0) {
-      log.error(
-        { unpriced, cents },
-        "Part of a listing scan could not be priced; the deducted total is an undercount"
-      );
-    }
-    log.info(
-      { userId, cents, entries: cost.getEntries() },
-      "Listing scan cost"
-    );
-    if (cents > 0) {
-      await deductCredits(userId, cents);
-    }
-  } catch (error) {
-    log.error(
-      { err: error, userId, spentCents },
-      "Failed to charge a listing scan"
-    );
-  }
-  return spentCents;
-}
-
 /** One scan with the real marketplaces and model. Charged whatever happens. */
 async function scanAndCharge(
   userId: string,
@@ -181,7 +146,12 @@ async function scanAndCharge(
   } finally {
     // A model call or a scraper run that happened is paid for, whatever became
     // of the scan after it.
-    spentCents = await chargeScan(userId, cost);
+    spentCents = await chargeSpend({
+      cost,
+      log,
+      userId,
+      what: "listing scan",
+    });
   }
   return { outcome, spentCents };
 }

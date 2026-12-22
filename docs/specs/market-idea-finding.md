@@ -35,10 +35,10 @@ and BLS (v2); every "avoid" source; comparing markets; scheduled re-runs; quotes
 ## Reuse, do not build a second one
 | Need | Use |
 |---|---|
-| Engine shape: injected calls, a time limit per step, never throws | `lib/listings/scan.ts::runListingScan`, `withTimeLimit` |
-| Untrusted text in a prompt, answers by reference number | `lib/listings/model-call.ts::asPromptData`, `lib/listings/match.ts::judgeListings` |
-| Model calls, effort, model knob | `lib/listings/model-adapter.ts::createListingModelCalls`; call path `ideaFinding` (low effort) and `ai.workflows.ideaFinding`, added everywhere `listings` is (`CALL_EFFORT`, `CALL_PATH_OPTIONS`, `lib/config-schema.ts`, `lib/ai/gateway-model-defaults.ts`) |
-| Spend | `CostAccumulator`, `chargeUsageTo`, `deductCredits`, as in `app/actions/scan-listings.ts::chargeScan` |
+| Engine shape: injected calls, a time limit per step, never throws | `lib/listings/scan.ts::runListingScan`, `lib/utils/time-limit.ts::withTimeLimit` |
+| Untrusted text in a prompt, answers by reference number | `lib/ai/model-call.ts::asPromptData`, `lib/listings/match.ts::judgeListings` |
+| Model calls, effort, model knob | `lib/ai/structured-call.ts::createStructuredCall`; call path `ideaFinding` (low effort) and `ai.workflows.ideaFinding`, added everywhere `listings` is (`CALL_EFFORT`, `CALL_PATH_OPTIONS`, `lib/config-schema.ts`, `lib/ai/gateway-model-defaults.ts`) |
+| Spend | `CostAccumulator`, `chargeUsageTo`, `lib/credits/charge-spend.ts::chargeSpend` |
 | Source gate, fetch, lane report | `tools/platform/deep-research/deployment-mode.ts::currentDeployment`, `runSignalHarvest`, `createSidecarSignalFetcher`, `describeLanes`, `ResearchLanes` |
 | Why a source was not searched and what to set | the wording of `lib/listings/lane-notes.ts::offNote`, for `RESEARCH_ENABLED_SOURCES` |
 | Stored result; "none" and "unreadable" kept apart | `lib/db/listing-queries.ts` (`UnreadableListingScanError`), `lib/db/storable-json.ts::toStorableJson`, `components/listings/latest-scan.ts` |

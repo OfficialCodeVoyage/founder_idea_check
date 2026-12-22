@@ -253,7 +253,8 @@ function typedPassages(text: string): string[] {
  *
  *  1. Every quoted part of the evidence stands in what the founder typed in one
  *     message (`typedPassages`). An interviewer repeating the suggestion does not
- *     count, and neither does the text the app put in the idea box.
+ *     count, and neither does the text the app put in the idea box, nor a message
+ *     sent with a click (`TranscriptTurn.isClicked`).
  *  2. Those words and the extractor's value share a telling word. Without this,
  *     "is it that night audits take hours?" answered by "yes, exactly" would
  *     count as stating it.
@@ -273,7 +274,7 @@ export function founderWordsFor(
     return null;
   }
   const typed = turn
-    .filter((message) => message.role === "user")
+    .filter((message) => message.role === "user" && !message.isClicked)
     .flatMap((message) => typedPassages(message.text));
   for (const passage of typed) {
     const words = findInOrder(passage, parts);

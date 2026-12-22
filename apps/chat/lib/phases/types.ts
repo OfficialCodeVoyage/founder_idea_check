@@ -374,4 +374,10 @@ export type ExtractionOutput = z.infer<typeof ExtractionOutputSchema>;
 export type TranscriptTurn = {
   role: "user" | "assistant";
   text: string;
+  /**
+   * The founder sent it with a click and did not write it
+   * (`lib/clicked-messages.ts`). Nothing in a prompt says so. It is there for
+   * `founder-words.ts::founderWordsFor`.
+   */
+  isClicked?: true;
 };

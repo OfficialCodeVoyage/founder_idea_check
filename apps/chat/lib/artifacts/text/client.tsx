@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Artifact } from "@/components/create-artifact";
 import { DocumentSkeleton } from "@/components/document-skeleton";
 import { copyArtifactToClipboard } from "@/lib/artifacts/copy-to-clipboard";
+import { ARTIFACT_REQUESTS } from "@/lib/clicked-messages";
 import { config } from "@/lib/config";
 import { cn } from "@/lib/utils";
 
@@ -165,7 +166,7 @@ export const textArtifact = new Artifact<"text">({
           parts: [
             {
               type: "text",
-              text: "Please add final polish and check for grammar, add section titles for better structure, and ensure everything reads smoothly.",
+              text: ARTIFACT_REQUESTS.polishText,
             },
           ],
           metadata: {

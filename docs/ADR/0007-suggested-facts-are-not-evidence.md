@@ -43,6 +43,10 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
   the founder only sent. Its sentences are taken out before the founder's words are looked for, whatever their case and
   line breaks, and no quote may reach across one (`founder-words.ts::typedPassages`). A sentence of it the founder changed
   is refused whole, because which of its words are theirs cannot be told. What they add around it counts.
+- A message the founder sends with one click is not their words either: a follow-up question is a model's and can repeat
+  the suggestion, and the request to finish a document quotes the assistant. Such a message is recognised by its text
+  (`apps/chat/lib/clicked-messages.ts`, and the follow-up questions stored with the chat), so no column says it. A founder
+  who types one word for word is asked again.
 - What is stored under a guarded key is the founder's quoted words, not the extractor's rewrite, so a fact never claims
   more than was said. A fact the founder has already stated is never replaced by a later sentence, only extended: by the
   extractor's sentence when it loses no telling word of the old statement and every other word in it is the founder's

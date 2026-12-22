@@ -343,6 +343,16 @@ Facts, Phases, Canvas and Simulation have no `SidebarTrigger`, and below the sid
 `packages/registry/build.ts` rewrites `packages/registry/items/retrieve-url.json` with no files and no dependencies, because it finds no source for that tool. A `git add -A` after a build would commit the emptied item, and the CLI would then install a tool without code.
 **Clearing condition:** the build leaves the committed item as it is, or fails when an item has no source files.
 
+### SWEEP-F55 — The last fixes to the marketplace search were not reviewed on their own
+**Raised:** 2026-12-21, `feat/listings-261221`, push gate (round cap). **Status:** OPEN (low)
+Six files under `apps/chat/lib/listings/` changed after the last code review, to fix its five findings: `words.ts`, `http.ts` and `adapters/{acquire,shared,sideprojectors,trustmrr}.ts`. No finding is open. Lint, types, the unit tests and a scenario script over the reviewed cases passed on the final code.
+**Clearing condition:** a code review covers those six files, or the next change to them is reviewed together with them.
+
+### SWEEP-F56 — No security review has covered the marketplace search
+**Raised:** 2026-12-21, `feat/listings-261221`, push gate (round cap). **Status:** OPEN (medium)
+`app/actions/scan-listings.ts` and `lib/listings/` send founders' words and operators' keys to other sites and show sellers' text. The code reviews looked at ownership checks, links, prompt injection and keys in messages, but `/security-review` was not run.
+**Clearing condition:** `/security-review` runs over those files and its findings are fixed or registered.
+
 <!-- Entry shape:
 ### SWEEP-F1 — <one-line title>
 **Raised:** YYYY-MM-DD, <branch / context>. **Status:** OPEN

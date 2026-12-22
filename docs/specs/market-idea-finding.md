@@ -49,20 +49,33 @@ A helper private to a listings file moves to a shared file in the PR that first 
 ## How candidates are found (`lib/idea-finding/`; pure, with injected model and sidecar calls)
 One awaited server action runs all of it, as for listings: no stages, lease or polling, and nothing relies on `after()`.
 - **Communities:** a new sidecar route `POST /v1/communities` (behind `require_caller` and the source gate) asks Arctic
-  Shift's `/api/subreddits/search` about each proposed name. One is kept only if it exists, is not `over18` and has
-  ≥1,000 subscribers; dropped and unanswered ones are listed.
+  Shift's `/api/subreddits/search` about each proposed name (at most 10 a call). One is kept only if it exists, is not
+  `over18` and has ≥1,000 subscribers; dropped and unanswered ones are listed, and so is a user's `u_…` profile
+  (dropped unasked).
 - **Fetch:** per community, the newest posts and comments of the last 12 months; HN per query. It goes through
   `runSignalHarvest`, so the permission gate (`decideProviderGate`, `assert_permitted`) and url grounding
   (`ground_candidates`) apply unchanged. No new source id, only `options`:
-  - `arctic-shift` `{subreddits: [one], kind: "posts"|"comments", recent: true}`: no keyword (today the adapter refuses
-    that) and one subreddit per call (`_MAX_SUBREDDITS_PER_CALL` stops at two). A comment gets the title "Comment in
-    r/hotels", because `sanitizeSignals` drops a signal without one.
+  - `arctic-shift` `{subreddits: [one], kind: "posts"|"comments", recent: true}`: no keyword and one subreddit per call
+    (the keyword search stops at two once one has found posts or failed, `_MAX_SUBREDDITS_PER_CALL`, so one list would
+    not cover six). The window is the request's, cut to the 365 days before `date_to`. A comment gets the title
+    "Comment in r/hotels", because `sanitizeSignals` drops a signal without one.
   - `hackernews` `{tags: "comment"}`: searches the comment text, takes `story_title` as title, and skips
     `matches_a_content_word` and the points floor (a comment has no points, so today's floor would drop every one).
-  - both send a new optional `thread_id` (Reddit `link_id`, HN `story_id`; `DemandSignal.threadId`). An HN comment's
-    link does not name its thread, so without it two comments in one thread would pass the two-thread rule.
-- **Pace:** the archive is asked one call at a time, the engine waits out the lane's cool-down (20–60 s) and stops
-  asking after 150 s; communities it did not reach are listed. The whole run ends within about five minutes.
+  - `hackernews` `{tags: "story"}`: today's story search and rules. The engine sends it instead of no option, so that
+    a story names its thread and counts as one with the comments under it, and its text comes without quoted lines.
+  - those reads send a new optional `thread_id` (Reddit `link_id`, for a post its own id in the same `t3_` form; HN
+    `story_id`; `DemandSignal.threadId`), and a request without these options sends none. An HN comment's link does not
+    name its thread, so without it two comments in one thread would pass the two-thread rule.
+  - near-duplicates of different threads or people are merged only when their words are the same, so that two people with
+    one complaint are not counted once.
+  - quotes are cut from comments, recent posts and HN story text read with `tags: "story"`, so a quoted complaint is
+    not the quoter's. On HN a quote is a line that starts with ">"; on Reddit it goes on from such a line to the next
+    blank line, and a spoiler line (">!text!<") is not one. Reddit's removal notices are not words either.
+  - a request the archive rejects (400, 404, a 422 that is not a timeout) is `schema-drift` in the keyword-free reads
+    and the community check, not `unavailable`: there is nothing to wait out.
+- **Pace:** the archive is asked one call at a time, the engine waits out the lane's cool-down (20–60 s; a failed read,
+  and a check of the communities that was cut short, say how long in `retry_after_seconds`) and stops asking after
+  150 s; communities it did not reach are listed. The whole run ends within about five minutes.
 - **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 25 HN hits; the newest
   1,200 signals are kept and the report says how many were left out; ≤300 classified, ≤10 themes.
 - **One complaint once:** before anything is classified, `score.ts::uniqueSignals` keeps one signal for each url and one
@@ -243,7 +256,8 @@ refused.
 - **Arctic Shift is unreliable** ("No uptime or performance guarantees"): in the probes 3 of 3 keyword searches timed
   out, and 2 of 4 keyword-free fetches and 1 of 2 subreddit lookups answered; on 2026-12-21 all of 5 requests got a
   server error. Hence the window fetch, the pauses, a state per community, and a thin label on a run that finishes on HN
-  alone. Check that it answers before the paid run in PR 7.
+  alone. The sidecar's comment and subreddit reads (PR 2) were written from the archive's README while it was still
+  down, so they are not verified live. Check that it answers, and that both parse, before the paid run in PR 7.
 - **One long request:** if the page closes, the server still finishes and stores the run, and the form says to reload
   before running again. If the app stops mid-run, the run and the record of its spend are lost.
 - **Guests drown out operators** in HN "hotel" stories; `speaker` and the eligibility rule keep candidates on people who

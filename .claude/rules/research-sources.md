@@ -22,7 +22,7 @@ paths:
 - **Reddit: public-API access only.** `arctic-shift` is the one Reddit lane. A lane that reads Reddit's own
   unauthenticated endpoints routes around an access control and does not ship (two did, and were removed before
   the public release). The reasoning is `apps/research/app/sources/reddit_gate.py`; the gate machinery stays.
-- **The sidecar's endpoints spend money.** `/v1/signals` and `/v1/simulate` go through `app/main.py::require_caller`:
+- **The sidecar's endpoints spend money.** `/v1/signals`, `/v1/communities` and `/v1/simulate` go through `app/main.py::require_caller`:
   `RESEARCH_SIDECAR_TOKEN` set means a bearer token is required from every caller; unset means loopback callers
   only. The compose sidecar turns the loopback check off (`RESEARCH_SIDECAR_ALLOW_UNAUTHENTICATED`) and relies on
   its `127.0.0.1` port binding instead. Both no-token modes also require `Host` to be `localhost`, `127.0.0.1` or

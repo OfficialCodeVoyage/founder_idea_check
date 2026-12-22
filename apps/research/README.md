@@ -326,7 +326,8 @@ tells the founder that naming their buyer is what unlocks the Reddit lane.
 ## `POST /v1/communities`: which proposed subreddits are real
 
 For a caller that proposed subreddit names (a model, for market idea finding) and must
-check them before reading them. The app does not call it yet. It sits behind
+check them before reading them. The app calls it
+through `apps/chat/lib/signals/sidecar.ts::createSidecarCommunityCheck`. It sits behind
 `require_caller` and the `arctic-shift` gate.
 
 ```

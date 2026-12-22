@@ -11,8 +11,7 @@ A failure of a keyword-free read while its source is paused also carries
 `retry_after_seconds`.
 
 A signal may carry `thread_id`, only when the request's options asked for a read
-that names threads. A second route says which proposed subreddits are real (the
-app does not call it yet):
+that names threads. A second route says which proposed subreddits are real:
 
     POST /v1/communities   {"names": ["..."]}
     <- {"ok": true,  "source_id": "arctic-shift",

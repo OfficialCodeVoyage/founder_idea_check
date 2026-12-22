@@ -69,7 +69,8 @@ function firstOfEach<T>(
   return items.filter((item) => {
     const { url, text } = read(item);
     const words = wordsAlone(text);
-    if (urls.has(url) || texts.has(words)) {
+    // A text of no words is nobody's copy.
+    if (urls.has(url) || (words !== "" && texts.has(words))) {
       return false;
     }
     urls.add(url);
@@ -81,16 +82,22 @@ function firstOfEach<T>(
 /**
  * PURE. ONE COMPLAINT COUNTS ONCE, however often it was posted. For what was
  * fetched, BEFORE anything is classified: one signal for each url and one for
- * each text of its own (the title only where there is no text). The first of
- * each is kept, so the caller's order decides which. `countedOnce` checks the
- * quotes again.
+ * each run of words, which are a post's title and text and a comment's text
+ * alone (its title is where it was said). The first of each is kept, so the
+ * caller's order decides which. `countedOnce` checks the quotes again.
  */
 export function uniqueSignals<
-  T extends { signal: Pick<RunSignal["signal"], "snippet" | "title" | "url"> },
+  T extends {
+    kind: RunSignal["kind"];
+    signal: Pick<RunSignal["signal"], "snippet" | "title" | "url">;
+  },
 >(signals: readonly T[]): T[] {
-  return firstOfEach(signals, ({ signal }) => ({
+  return firstOfEach(signals, ({ kind, signal }) => ({
     url: signal.url,
-    text: signal.snippet.trim() || signal.title,
+    text:
+      kind === "comment"
+        ? signal.snippet
+        : `${signal.title}\n${signal.snippet}`,
   }));
 }
 

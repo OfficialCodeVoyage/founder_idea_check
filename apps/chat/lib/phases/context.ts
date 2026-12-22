@@ -114,7 +114,7 @@ const MIN_TOKEN_LENGTH = 3;
  * applied anywhere, because a crude stemmer ("businesses" -> "businesse") makes
  * matching LESS predictable, and predictability is the whole point of this file.
  */
-export const STOP_WORDS: ReadonlySet<string> = new Set([
+const STOP_WORDS: ReadonlySet<string> = new Set([
   "and",
   "are",
   "but",

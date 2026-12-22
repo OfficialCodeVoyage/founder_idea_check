@@ -498,6 +498,11 @@ function fieldworkPlanLines(
  * closed. So the instruction is to ask openly, one fact at a time, and to name
  * the other way in, the facts screen.
  *
+ * CONDITIONED ON THE LATEST MESSAGE, for the reason `VERDICT_VINTAGE` and
+ * `askLine` give. The facts are read before the message being answered is
+ * extracted, so on the turn the founder states one of them it is still listed
+ * here, and an unconditional order would ask for what they just said.
+ *
  * Rendered in every branch where the phase is still open, before the turn's one
  * question, which it conditions and does not replace.
  */
@@ -507,7 +512,7 @@ function suggestedFactLines(keys: readonly string[] | undefined): string[] {
   }
   return [
     "",
-    `Market idea finding suggested these facts from public posts: ${keys.map((key) => `"${key}"`).join(", ")}. The founder did not say them and they are not evidence, so never present one as settled or as the founder's view. Ask the founder to state each in their own words, from what they have seen or heard themselves, one per turn. Do not read the suggestion out and ask them to agree: a "yes" does not count, only their own statement does. They can also correct it themselves on the project's Facts screen.`,
+    `Market idea finding suggested these facts from public posts: ${keys.map((key) => `"${key}"`).join(", ")}. This list predates the message you are answering and has not seen it. A suggestion is not evidence and not the founder's view, so never present one as settled. Unless the founder's latest message already states it, ask them to state each in their own words, from what they have seen or heard themselves, one per turn; if it does, say what it establishes and do not ask for that one again. Do not read the suggestion out and ask them to agree: a "yes" does not count, only their own statement does. They can also correct it themselves on the project's Facts screen.`,
   ];
 }
 

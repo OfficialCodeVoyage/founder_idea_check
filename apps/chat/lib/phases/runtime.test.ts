@@ -911,6 +911,68 @@ describe("runPostTurnPhasePass / provenance reaches the models", () => {
     expect(judgePrompt()).toContain(marker);
     expect(extractorPrompt()).toContain(marker);
     expect(systemBlock).toContain(marker);
+    // The facts are read before the latest message is extracted, so the order
+    // to ask has to allow for a founder who has just said it.
+    expect(systemBlock).toContain(
+      "Unless the founder's latest message already states it, ask them"
+    );
+  });
+
+  it.each([
+    {
+      origin: "idea-finding" as const,
+      written: [["problem_statement", "yes, night audit is slow"]],
+    },
+    {
+      origin: "extracted" as const,
+      written: [
+        ["problem_intensity", "Two to three hours of manual matching"],
+        ["problem_statement", "Night audit takes hours of manual matching"],
+      ],
+    },
+  ])("stores only the founder's own words beside a suggestion, and the extractor's otherwise ($origin)", async ({
+    origin,
+    written,
+  }) => {
+    const [first] = storedFacts();
+    getProjectFacts.mockResolvedValue([{ ...first, confidence: 40, origin }]);
+    getAllMessagesByChatId.mockResolvedValue([
+      message("u1", "user", "yes, night audit is slow", null),
+      message("a1", "assistant", "Two to three hours of matching?", "u1"),
+    ]);
+    useModels(
+      judgeBody(),
+      JSON.stringify({
+        facts: [
+          {
+            key: "problem_statement",
+            value: "Night audit takes hours of manual matching",
+            confidence: 90,
+            evidence: "Yes, night audit is slow",
+          },
+          {
+            key: "problem_intensity",
+            value: "Two to three hours of manual matching",
+            confidence: 90,
+            evidence: "Two to three hours of matching",
+          },
+        ],
+      })
+    );
+
+    await runPostTurnPhasePass({
+      projectId: PROJECT_ID,
+      userId: OWNER_ID,
+      chatId: CHAT_ID,
+      assistantMessageId: "a1",
+    });
+
+    const { facts } = upsertProjectFacts.mock.calls[0][0];
+    expect(
+      facts
+        .map((f: { key: string; value: string }) => [f.key, f.value])
+        .sort((a: string[], b: string[]) => (a[0] < b[0] ? -1 : 1))
+    ).toEqual(written);
   });
 });
 

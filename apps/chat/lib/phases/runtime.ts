@@ -41,7 +41,7 @@ import {
   type DirectiveTarget,
   toPhaseGateState,
 } from "./directive";
-import { extractFacts, reconcileFacts } from "./extract";
+import { extractFacts, holdsSuggestion, reconcileFacts } from "./extract";
 import { documentMarker, evaluateGate, failClosedVerdict } from "./gate";
 import {
   chargeUsageTo,
@@ -765,9 +765,24 @@ async function runPhasePass({
     }
   );
 
-  // The same exchange the extractor read: a suggestion gives way only to words
-  // found in the founder's half of it.
-  const { inserts, updates } = reconcileFacts(known, extracted, turn);
+  // A guarded project stores only words found in the founder's half of the
+  // exchange the extractor read. Guarded is read off the stored facts for now;
+  // the pull request that adds the pick makes it last for the project's life
+  // (docs/specs/market-idea-finding.md, rule 4).
+  const { inserts, updates, skipped } = reconcileFacts(known, extracted, {
+    guarded: holdsSuggestion(known),
+    turn,
+  });
+  const notStated = skipped
+    .filter((s) => s.why === "not-stated-by-founder")
+    .map((s) => s.key);
+  if (notStated.length > 0) {
+    // Keys only: the text is the founder's, or a suggestion.
+    log.info(
+      { projectId, phaseKey: phase.key, keys: notStated },
+      "extracted facts not stored — the founder did not state them in this exchange"
+    );
+  }
   const factsChanged = inserts.length + updates.length;
   await upsertProjectFacts({
     projectId,

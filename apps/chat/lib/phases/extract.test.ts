@@ -251,58 +251,148 @@ describe("reconcileFacts — a founder's correction is never overwritten", () =>
 });
 
 describe("reconcileFacts — only the founder's words replace a suggestion", () => {
+  const SUGGESTION = "The problem is that night audits take most people hours";
   const suggested: KnownFact[] = [
     {
       key: "problem_statement",
-      value: "Night audit takes hours",
+      value: SUGGESTION,
       confidence: 40,
       origin: "idea-finding",
     },
   ];
-  const turn = [
-    {
-      role: "user" as const,
-      text: "Yes. I was the auditor, and night audit takes hours at “our” hotel.",
-    },
-    {
-      role: "assistant" as const,
-      text: "So front desk staff reconcile every folio by hand until 4am?",
-    },
+  const ASSISTANT = "So front desk staff reconcile every folio by hand?";
+  const turnOf = (text: string) => [
+    { role: "user" as const, text },
+    { role: "assistant" as const, text: ASSISTANT },
   ];
 
-  it("lets the founder's own statement take over, even with the same value", () => {
-    // Same value and same confidence: the "unchanged" test would skip it, and
-    // the phase would stay closed on a fact the founder has now stated.
-    const restated = fact(
-      "problem_statement",
-      "Night audit takes hours",
-      40,
-      'night audit takes hours  at "our" hotel'
-    );
-    const result = reconcileFacts(suggested, [restated], turn);
+  it.each([
+    {
+      // Same value and same confidence: the "unchanged" test would skip it, and
+      // the phase would stay closed on a fact the founder has now stated.
+      what: "the suggestion's own wording",
+      founder: SUGGESTION,
+      evidence: SUGGESTION,
+      value: SUGGESTION,
+      stored: SUGGESTION,
+    },
+    {
+      what: "a statement the extractor made longer",
+      founder: "yes, night audit is slow",
+      evidence: "yes, night audit is slow",
+      value: "Night audit takes two to three hours of manual matching",
+      stored: "yes, night audit is slow",
+    },
+    {
+      what: "a quote with a capital letter and a full stop",
+      founder: "well, night audit takes hours at “our” hotel",
+      evidence: 'Night audit takes hours  at "our" hotel.',
+      value: "Night audit takes hours",
+      stored: 'night audit takes hours at "our" hotel',
+    },
+    {
+      what: "a shortened quote with the speaker in front",
+      founder: "Night audit, which I did for years, takes me three hours.",
+      evidence: 'USER: "Night audit … takes me three hours"',
+      value: "Night audit takes three hours",
+      stored: "Night audit ... takes me three hours",
+    },
+    {
+      what: "a two-letter answer",
+      founder: "It's HR",
+      evidence: "It's HR",
+      value: "HR managers",
+      stored: "It's HR",
+    },
+    {
+      what: "a singular for the extractor's plural",
+      founder: "The night manager",
+      evidence: "The night manager",
+      value: "Hotel managers",
+      stored: "The night manager",
+    },
+  ])("takes $what, in the founder's words", (c) => {
+    const said = fact("problem_statement", c.value, 40, c.evidence);
+    const result = reconcileFacts(suggested, [said], {
+      guarded: true,
+      turn: turnOf(c.founder),
+    });
 
-    expect(result.updates).toEqual([restated]);
+    expect(result.updates).toEqual([{ ...said, value: c.stored }]);
     expect(result.skipped).toEqual([]);
   });
 
   it.each([
-    [
-      "the assistant's words",
-      "Front desk staff reconcile every folio by hand",
-      "front desk staff reconcile every folio by hand",
-    ],
-    ["a bare yes", "Night audit takes hours", "Yes."],
-    ["no quote at all", "Night audit takes hours", " "],
-  ])("does not take %s for the founder's", (_what, value, evidence) => {
+    { what: "a bare yes", founder: "Yes.", evidence: "Yes." },
+    {
+      what: "agreement that names the problem",
+      founder: "Yes, that is exactly the problem",
+      evidence: "Yes, that is exactly the problem",
+    },
+    {
+      what: "agreement about how many",
+      founder: "Yes, most of them do",
+      evidence: "most of them do",
+    },
+    {
+      what: "the assistant's words",
+      founder: "Tell me more",
+      evidence: "front desk staff reconcile every folio by hand",
+      value: "Front desk staff reconcile every folio by hand",
+    },
+    {
+      what: "a quote found only inside another word",
+      founder: "It takes three nights",
+      evidence: "HR",
+      value: "HR",
+    },
+    { what: "no quote at all", founder: SUGGESTION, evidence: " " },
+  ])("does not take $what for a statement", (c) => {
     const result = reconcileFacts(
       suggested,
-      [fact("problem_statement", value, 95, evidence)],
-      turn
+      [fact("problem_statement", c.value ?? SUGGESTION, 95, c.evidence)],
+      { guarded: true, turn: turnOf(c.founder) }
     );
 
     expect(result.updates).toEqual([]);
     expect(result.skipped).toEqual([
       { key: "problem_statement", why: "not-stated-by-founder" },
     ]);
+  });
+
+  it("refuses the assistant's words under ANOTHER key while the project is guarded", () => {
+    // How a suggestion comes back: under a key that was never suggested, or
+    // under its own once the suggested row is deleted.
+    const repeated = [
+      fact(
+        "existing_workarounds",
+        "Front desk staff reconcile every folio by hand",
+        95,
+        "front desk staff reconcile every folio by hand"
+      ),
+    ];
+    const turn = turnOf("Tell me more");
+
+    for (const existing of [suggested, []]) {
+      const result = reconcileFacts(existing, repeated, {
+        guarded: true,
+        turn,
+      });
+      expect(result.inserts).toEqual([]);
+      expect(result.skipped).toEqual([
+        { key: "existing_workarounds", why: "not-stated-by-founder" },
+      ]);
+    }
+    expect(
+      reconcileFacts([], repeated, { guarded: false, turn }).inserts
+    ).toEqual(repeated);
+  });
+
+  it("guards a project that holds a suggestion even when the caller does not", () => {
+    const result = reconcileFacts(suggested, [
+      fact("problem_statement", SUGGESTION, 95, SUGGESTION),
+    ]);
+
+    expect(result.updates).toEqual([]);
   });
 });

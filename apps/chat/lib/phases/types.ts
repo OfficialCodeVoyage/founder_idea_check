@@ -314,9 +314,12 @@ export const KnownFactSchema = z.object({
 
 export type KnownFact = z.infer<typeof KnownFactSchema>;
 
+/** Longest value an extraction may store. A fact is a sentence, not a message. */
+export const MAX_EXTRACTED_VALUE = 2000;
+
 export const ExtractedFactSchema = z.object({
   key: z.string().min(1),
-  value: z.string().min(1).max(2000),
+  value: z.string().min(1).max(MAX_EXTRACTED_VALUE),
   confidence: z.number().int().min(0).max(100).default(50),
   /** Quote from the turn justifying the fact. Required — no evidence, no fact. */
   evidence: z.string().default(""),

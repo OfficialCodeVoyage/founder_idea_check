@@ -11,7 +11,7 @@ import {
   type SourceSettings,
 } from "./harvest";
 import { planMarket } from "./plan";
-import { isRelevant } from "./relevance";
+import { relevanceOf } from "./relevance";
 import { rankCandidates, uniqueSignals } from "./score";
 import { synthesiseThemes } from "./synthesise";
 import {
@@ -39,8 +39,9 @@ import { isQuotable, type RunSignal } from "./verify-quote";
  * comes from what was fetched, never from a model's answer.
  */
 
-/** The newest are kept. How many were not is reported. */
+/** The newest of each source (`capBySource`). How many were not kept is reported. */
 const MAX_SIGNALS = 1200;
+/** The closest to a pain query. */
 const MAX_CLASSIFIED = 300;
 /**
  * With fewer posts read than this, finding nothing says nothing about the market.
@@ -181,6 +182,25 @@ function newestFirst(a: RunSignal, b: RunSignal): number {
   );
 }
 
+/**
+ * PURE. At most `max` signals, in the order given: each of the two sources up to
+ * half, and one of them what the other leaves free. Without this, six busy
+ * subreddits would push out every Hacker News item for being newer.
+ */
+function capBySource(signals: readonly RunSignal[], max: number): RunSignal[] {
+  const found = new Map<string, number>();
+  for (const { signal } of signals) {
+    found.set(signal.sourceId, (found.get(signal.sourceId) ?? 0) + 1);
+  }
+  const taken = new Map<string, number>();
+  return signals.filter(({ signal: { sourceId } }) => {
+    const others = signals.length - (found.get(sourceId) ?? 0);
+    const count = taken.get(sourceId) ?? 0;
+    taken.set(sourceId, count + 1);
+    return count < Math.max(max / 2, max - others);
+  });
+}
+
 /** PURE. What a signal is compared by: its author's words, not its thread's. */
 function wordsOf({ signal, kind }: RunSignal): string {
   return kind === "comment"
@@ -238,6 +258,7 @@ function explainNone({
   read,
   pains,
   lost,
+  unusable,
 }: {
   /** Posts that could be quoted. */
   found: number;
@@ -247,6 +268,8 @@ function explainNone({
   pains: number;
   /** Problems the model could not write up. */
   lost: number;
+  /** Posts said to have a problem, in an answer that could not be used. */
+  unusable: number;
 }): string {
   const notAFinding =
     "This is not a finding that the market has no problems. Try other words for it.";
@@ -262,6 +285,12 @@ function explainNone({
   if (lost > 0) {
     return `Problems were found in the ${countPosts(read)} that were read, but none could be written up. ${notAFinding}`;
   }
+  if (unusable > 0) {
+    const seen = `The AI saw a problem in ${pains + unusable} of the ${countPosts(read)} that were read`;
+    return pains === 0
+      ? `${seen}, but none of its answers could be used, so there is nothing to show. ${notAFinding}`
+      : `${seen}, but ${unusable} of its answers could not be used and the others do not show one problem ${MIN_CANDIDATE_QUOTES} times. ${notAFinding}`;
+  }
   return pains === 0
     ? `No problem was found in the ${countPosts(read)} that were read.`
     : `No single problem was described in ${MIN_CANDIDATE_QUOTES} or more of the ${countPosts(read)} that were read.`;
@@ -276,11 +305,13 @@ function withReadCount(thinReason: string | null, read: number): string | null {
 
 function describeGaps({
   unread,
+  unusable,
   asked,
   lost,
   themes,
 }: {
   unread: number;
+  unusable: number;
   asked: number;
   lost: number;
   themes: number;
@@ -289,6 +320,11 @@ function describeGaps({
   if (unread > 0) {
     gaps.push(
       `The AI could not read ${unread} of ${countPosts(asked)}, so a problem in them may be missing.`
+    );
+  }
+  if (unusable > 0) {
+    gaps.push(
+      `The AI saw a problem in ${countPosts(unusable)}, but its answer on ${unusable === 1 ? "it" : "them"} could not be used, so a problem may be missing.`
     );
   }
   if (lost > 0) {
@@ -361,6 +397,7 @@ function embedWithin({ deps, limits }: Steps, texts: string[]) {
   );
 }
 
+/** The signals close enough to a pain query, the closest first. */
 async function keepRelevant(
   steps: Steps,
   { queries, signals }: { queries: string[]; signals: RunSignal[] }
@@ -375,8 +412,18 @@ async function keepRelevant(
     ...signals.map(wordsOf),
   ]);
   const queryVectors = vectors.slice(0, queries.length);
-  return signals.filter((_, index) =>
-    isRelevant(vectors[queries.length + index], queryVectors)
+  return (
+    signals
+      .flatMap((signal, index) => {
+        const relevance = relevanceOf(
+          vectors[queries.length + index],
+          queryVectors
+        );
+        return relevance === null ? [] : [{ relevance, signal }];
+      })
+      // Stable, so equally close ones stay newest first.
+      .toSorted((a, b) => b.relevance - a.relevance)
+      .map(({ signal }) => signal)
   );
 }
 
@@ -417,20 +464,20 @@ async function runSteps(
   const plan = await makePlan(steps);
   const reading = await fetchPosts(steps, plan);
 
-  // Newest first, so that of two copies the newest stays and the cap cuts the
+  // Newest first, so that of two copies the newest stays and the caps cut the
   // oldest. What can never be quoted goes before that, or it could be the copy
   // that stays.
   const found = uniqueSignals(
     reading.signals.filter(isQuotable).toSorted(newestFirst)
   );
-  const signals = found.slice(0, MAX_SIGNALS);
+  const signals = capBySource(found, MAX_SIGNALS);
   const relevant = await keepRelevant(steps, {
     queries: plan.painQueries,
     signals,
   });
   const toRead = relevant.slice(0, MAX_CLASSIFIED);
 
-  const { pains, unread } = await classifySignals(
+  const { pains, unread, unusable } = await classifySignals(
     {
       ask: (request) =>
         limited({ graceMs, limitMs: limits.classifyMs }, (abortSignal) =>
@@ -468,6 +515,7 @@ async function runSteps(
           lost,
           themes: themes.length,
           unread,
+          unusable,
         }),
       ],
       lanes: reading.lanes,
@@ -484,6 +532,7 @@ async function runSteps(
               pains: pains.length,
               read,
               relevant: relevant.length,
+              unusable,
             }),
     },
   };

@@ -730,6 +730,73 @@ describe("what was not read", () => {
     expect(problems).toEqual(["classify"]);
   });
 
+  it("reads the closest to a pain query first, not the newest", async () => {
+    const { answer, deps } = world({
+      // The angle to the query: "audit" is on it, "hardly" is off it.
+      embed: (texts) =>
+        Promise.resolve(
+          texts.map((text) => [1, text.includes("hardly") ? 1 : 0])
+        ),
+    });
+    const newer = [1, 2].map((n) =>
+      post(`new${n}`, `We hardly have an audit problem at desk ${n}.`, {
+        publishedAt: "2026-12-20",
+      })
+    );
+    answer.mockImplementation((sourceId, query) =>
+      answered(
+        sourceId,
+        query.sourceOptions?.["arctic-shift"]?.kind === "comments"
+          ? [...newer, ...auditPosts(1, 299)]
+          : []
+      )
+    );
+    const { result } = await finished(deps);
+    const prompts = deps.classifyCall.mock.calls.map(([{ prompt }]) => prompt);
+    // 299 of the closest, and one of the two that are further off.
+    expect(prompts.join().match(/hardly/g)).toHaveLength(1);
+    expect(prompts[0]).not.toContain("hardly");
+    expect(result.leftOut).toBe(1);
+  });
+
+  it("does not let busy communities push Hacker News out", async () => {
+    const embedded: string[] = [];
+    const { answer, deps } = world({
+      embed: (texts) => {
+        embedded.push(...texts);
+        return embed(texts);
+      },
+      planCall: () =>
+        Promise.resolve({
+          painQueries: Array.from({ length: 8 }, (_, n) => `night audit ${n}`),
+          roles: [],
+          subreddits: ["a1", "b2", "c3", "d4", "e5", "f6"],
+        }),
+    });
+    let count = 0;
+    answer.mockImplementation((sourceId) => {
+      const isStory = sourceId === "hackernews";
+      return answered(
+        sourceId,
+        Array.from({ length: isStory ? 25 : 100 }, () => {
+          count += 1;
+          return post(
+            `${count}`,
+            `The night audit ${isStory ? "tool" : "shift"} number ${count} is slow.`,
+            { publishedAt: isStory ? "2026-01-05" : "2026-12-20" }
+          );
+        })
+      );
+    });
+    const { result } = await finished(deps);
+    const holding = (word: string) =>
+      embedded.filter((text) => text.includes(`${word} number`)).length;
+    // 400 of 400 from Hacker News, and Reddit has what it leaves of 1,200.
+    expect(holding("tool")).toBe(400);
+    expect(holding("shift")).toBe(800);
+    expect(result.leftOut).toBe(1600 - 300);
+  });
+
   it("reads the newest and says how many were left out", async () => {
     const { answer, deps } = world();
     const old = post("old", "An old audit post that nobody will read again.", {
@@ -800,6 +867,51 @@ describe("what was not read", () => {
       expect(reason).toContain("not a finding that the market has no problems");
       expect(reason).not.toContain("No problem was found");
     }
+  });
+
+  it("does not say so when the AI named a problem in an answer nobody can use", async () => {
+    const { answer, deps } = world();
+    answer.mockImplementation((sourceId, query) =>
+      answered(
+        sourceId,
+        query.sourceOptions?.["arctic-shift"]?.kind === "comments"
+          ? auditPosts(1, 60)
+          : []
+      )
+    );
+    const entry = {
+      levels: {},
+      pain: "The night audit takes hours.",
+      ref: 1,
+      span: AUDIT(1),
+      speaker: "works-in-market",
+    };
+    deps.classifyCall.mockResolvedValue({ posts: [] }).mockResolvedValueOnce({
+      posts: [
+        { ...entry, span: "too short" },
+        { ...entry, ref: 2, span: "word ".repeat(61) },
+        { ...entry, pain: "word ".repeat(61), ref: 3 },
+        { ...entry, ref: 26 },
+      ],
+    });
+    const { candidates, result } = await finished(deps);
+    expect(candidates).toEqual([]);
+    expect(result.gaps).toEqual([
+      "The AI saw a problem in 4 posts and comments, but its answer on them could not be used, so a problem may be missing.",
+    ]);
+    expect(result.thinReason).toBe(
+      "The AI saw a problem in 4 of the 60 posts and comments that were read, but none of its answers could be used, so there is nothing to show. This is not a finding that the market has no problems. Try other words for it."
+    );
+
+    deps.classifyCall
+      .mockReset()
+      .mockResolvedValue({ posts: [] })
+      .mockResolvedValueOnce({
+        posts: [entry, { ...entry, ref: 2, span: "too short" }],
+      });
+    expect((await finished(deps)).result.thinReason).toBe(
+      "The AI saw a problem in 2 of the 60 posts and comments that were read, but 1 of its answers could not be used and the others do not show one problem 3 times. This is not a finding that the market has no problems. Try other words for it."
+    );
   });
 });
 

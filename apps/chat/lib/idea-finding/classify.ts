@@ -84,7 +84,7 @@ For each, give in this order:
   - "vendor": sells or promotes a product or service to this market.
   - "unclear": the post does not say. Never guess from the name of the community.
 - pain: the problem in one plain English sentence of under 25 words, only what the post says. No names of people and no links.
-- span: the words that show the problem, copied exactly as they stand, in the language of the post: one whole sentence of ${MIN_QUOTE_CHARS} to ${MAX_QUOTE_CHARS} characters from "text", or from "title" when it has one. Never from "thread". Never shorten, correct or join words.
+- span: the words that show the problem, copied exactly as they stand, in the language of the post: one whole sentence of ${MIN_QUOTE_CHARS} to ${MAX_QUOTE_CHARS} characters from "text", or from "title" when it has one. Never from "thread". Never shorten, correct or join words. Choose a sentence without a web address, an e-mail address or a user's name: one that holds any cannot be used.
 - levels: what the post shows for each question below, a whole number from 1 to 5. Leave a question out when the post does not show it: that is not a 1. "workarounds" is the third question and "wtp" the fourth.
 
 ${rubric}`;
@@ -134,7 +134,7 @@ function readLevels(raw: ClassifiedEntry["levels"]): VerifiedQuote["levels"] {
   return levels;
 }
 
-/** PURE. One entry within its bounds, or null: that post is then not used. */
+/** PURE. One entry within its bounds, or null: `readEntries` counts those. */
 function readEntry(read: RunSignal, entry: ClassifiedEntry): PainPoint | null {
   const pain = oneLine(entry.pain);
   const span = entry.span.trim();
@@ -156,17 +156,33 @@ function readEntry(read: RunSignal, entry: ClassifiedEntry): PainPoint | null {
   };
 }
 
-/** Throws when the reply is not in the agreed shape: the batch is unread. */
-function readEntries(raw: unknown, batch: readonly RunSignal[]): PainPoint[] {
-  const waiting = new Map(
-    batch.map((read, index) => [index + 1, read] as const)
-  );
-  return ClassifyOutputSchema.parse(raw).posts.flatMap((entry) => {
-    const read = waiting.get(entry.ref);
-    // Taken out once answered, so a repeated number is an unknown one.
-    waiting.delete(entry.ref);
-    return (read && readEntry(read, entry)) ?? [];
-  });
+/**
+ * Throws when the reply is not in the agreed shape: the batch is unread.
+ *
+ * AN ENTRY THAT CANNOT BE USED IS COUNTED, never just left out: the model said
+ * that a post has a problem, and a run that kept quiet about it could go on to
+ * say that no problem was found.
+ */
+function readEntries(
+  raw: unknown,
+  batch: readonly RunSignal[]
+): { pains: PainPoint[]; unusable: number } {
+  const reads = new Map(batch.map((read, index) => [index + 1, read] as const));
+  const pains = new Map<number, PainPoint>();
+  const unusable = new Set<number>();
+  for (const entry of ClassifyOutputSchema.parse(raw).posts) {
+    const read = reads.get(entry.ref);
+    const point = read && readEntry(read, entry);
+    if (!point) {
+      unusable.add(entry.ref);
+    } else if (!pains.has(entry.ref)) {
+      pains.set(entry.ref, point);
+    }
+  }
+  return {
+    pains: [...pains.values()],
+    unusable: [...unusable].filter((ref) => !pains.has(ref)).length,
+  };
 }
 
 /**
@@ -180,7 +196,13 @@ export async function classifySignals(
     rubric,
     signals,
   }: { market: string; rubric: string; signals: readonly RunSignal[] }
-): Promise<{ pains: PainPoint[]; unread: number }> {
+): Promise<{
+  pains: PainPoint[];
+  /** Posts in a batch that failed. */
+  unread: number;
+  /** Posts said to have a problem, in an answer that could not be used. */
+  unusable: number;
+}> {
   const system = classifySystem(rubric);
   const batches: RunSignal[][] = [];
   for (let start = 0; start < signals.length; start += SIGNALS_PER_CALL) {
@@ -197,7 +219,7 @@ export async function classifySignals(
       } catch (error) {
         failures.push(error);
         unread += batch.length;
-        return [];
+        return { pains: [], unusable: 0 };
       }
     })
   );
@@ -207,7 +229,11 @@ export async function classifySignals(
   for (const failure of failures) {
     onProblem(failure);
   }
-  return { pains: answers.flat(), unread };
+  return {
+    pains: answers.flatMap(({ pains }) => pains),
+    unread,
+    unusable: answers.reduce((sum, { unusable }) => sum + unusable, 0),
+  };
 }
 
 const RUBRIC_START = "### Frequency";

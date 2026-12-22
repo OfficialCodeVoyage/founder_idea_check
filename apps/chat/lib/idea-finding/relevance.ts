@@ -10,14 +10,19 @@ import { cosineSimilarity } from "@/lib/embeddings/text";
 const RELEVANCE_MIN = 0.35;
 
 /**
- * PURE. No queries, a zero vector or a vector of another length: not relevant,
- * since `cosineSimilarity` answers 0 for what it cannot compare.
+ * PURE. How close a signal comes to the pain query it is closest to, or null when
+ * that is not close enough to read it. A run reads the closest first.
+ *
+ * No queries, a zero vector or a vector of another length: null, since
+ * `cosineSimilarity` answers 0 for what it cannot compare.
  */
-export function isRelevant(
+export function relevanceOf(
   signal: number[],
   queries: readonly number[][]
-): boolean {
-  return queries.some(
-    (query) => cosineSimilarity(signal, query) >= RELEVANCE_MIN
+): number | null {
+  const best = Math.max(
+    0,
+    ...queries.map((query) => cosineSimilarity(signal, query))
   );
+  return best >= RELEVANCE_MIN ? best : null;
 }

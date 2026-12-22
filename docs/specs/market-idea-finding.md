@@ -120,13 +120,25 @@ step that fails ends the run with its name and a reason, and what part of a step
 - **Synthesise:** one call for each theme of 3 or more signals; a smaller one can never have its three quotes. The model is
   shown at most 20 of them (number, speaker, pain, span) and answers with up to 8 numbers, a statement (≤300 characters)
   and a target user (≤120). It writes no quote: the words are the `span` that classify copied from that signal, so a quote
-  and the levels beside it come from the same reading. Fewer than 3 valid numbers
-  mean "not one problem": that is an answer and not a failed call, and it is read before the texts. At most 6 quotes are
-  kept.
-- **No addresses** (`address.ts`): a statement or a target user with a web address, an e-mail address or a user's name is
-  not used, and a quote with one is dropped. A bare domain counts ("auditpro.io", "hotelfix.com/buy"), by a list of the
-  plausible endings. An ending that is also a word ("hours.so I left", "auditpro.shop") is refused in the two texts, which
-  can become facts and which the model wrote, and in a quote only with a path after it.
+  and the levels beside it come from the same reading. Fewer than 3 valid numbers mean "not one problem": that is an
+  answer and not a failed call, and it is read before the texts.
+- **Which quotes are kept:** at most 6 of the up to 8 that verified (`synthesise.ts::cutQuotes`). Every choice of them is
+  put to `score.ts::rankCandidates`, so a problem is shown whenever some choice passes the rules for quotes, threads and
+  speakers together. Of the choices that pass, the one with the most quotes is kept, then the one the model named first.
+  When none passes, all 8 go on, so that the reason in `thinReason` is true of everything that was found.
+- **No addresses** (`address.ts`): a statement or a target user with a web address, an e-mail address or a user's name
+  (`u/name`, `@name`) is not used, and a quote with one is dropped.
+  - A name, an ending of two or more letters and a slash is a link, whatever they are: "hotelfix.com/buy", "t.me/joe",
+    "g.page/hotel", "wa.me/1555", "j.mp/x", "linktr.ee/joe". Without a slash a list of the plausible endings decides
+    ("auditpro.io"), and "t.me", "m.me", "wa.me", "fb.me", "ig.me" and "g.page" always count, because "joe.t.me" is a
+    whole address.
+  - An ending that is also a word ("hours.so I left", "auditpro.shop") is refused in the two texts, which can become facts
+    and which the model wrote, and in a quote only with a path after it.
+  - Ordinary text stays: "e.g./i.e.", "11 p.m./midnight", "$3.50/night", "U.S./Canada", "24/7", and in a quote
+    "Node.js/React". The price: a quote is lost when a slash follows a word that touches the full stop before it
+    ("C.diff/MRSA", "St.Louis/Chicago").
+  - Not seen: an address that is spelled out or broken up ("t dot me", "t[.]me", "t .me/joe"), a name on a messenger
+    without "@", a telephone number, and a name of digits alone with an ending that is a word or on no list ("123.me/joe").
 - **A site many people name can be quoted:** in a quote, and only there, a bare domain without a path is allowed when at
   least three threads of the run name it ("Booking.com" for hotels), because a name many people use is not one person's
   advert (`address.ts::findCommonDomains`). Threads are counted, not mentions, in the texts that `uniqueSignals` left,
@@ -134,9 +146,16 @@ step that fails ends the run with its name and a reason, and what part of a step
   strict: the model is told to write "Booking". A quote is plain text and is never made a link.
 - **What a run may say.** "No problem was found" needs 50 signals read (a starting value, like `RELEVANCE_MIN`). With
   fewer, `thinReason` says how little was read and that this is no finding. It is also never said when the model saw a
-  problem in an answer that could not be used: `thinReason` then says in how many posts. When no post came back and a source failed, the
-  run failed. `gaps` names what neither a lane nor a community says: HN searches that failed beside others that answered,
-  signals in a failed batch, answers that could not be used, problems that could not be written up.
+  problem in an answer that could not be used: `thinReason` then says in how many posts. `gaps` names what neither a lane
+  nor a community says: HN searches that failed beside others that answered, signals in a failed batch, answers that could
+  not be used, problems that could not be written up.
+- **When a source failed** (decided in `harvest.ts::Lane` alone): it was needed and did not answer, or not in time, so
+  nobody knows what it holds. No post and such a failure end the run, and it is not stored.
+  - A failure: a read or the check of the communities that failed or was not reached in time, and a check that left no
+    community to read and at least one name without an answer (a 5xx, a timeout, a 403). The lane then says how many
+    names that was, in the archive's own reason, and how many others are not worth reading.
+  - No failure: the AI named no community, or every name was dropped, or the source is switched off. The lane report says
+    so, and the run ends well and is stored with the dropped communities, also when no post came back.
 
 ## Scoring (code, never the model): `lib/idea-finding/score.ts::scoreCandidate`
 ```ts

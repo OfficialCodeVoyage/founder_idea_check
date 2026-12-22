@@ -42,6 +42,8 @@ const RUBRIC =
     )
   ) ?? "";
 const PROMPT_LINE = /^\{.*\}$/;
+const CASE_NUMBER = /(\d+)\.$/;
+const CASE = / Case.*/;
 const WHOLE_SENTENCES = /^[A-Z].{40,}\.$/;
 const NOW = Date.UTC(2026, 11, 21, 12);
 
@@ -133,6 +135,7 @@ function refused(
 
 type PromptPost = {
   ref: number;
+  problem?: string;
   text?: string;
   words?: string;
   title?: string;
@@ -644,6 +647,106 @@ describe("the Reddit archive", () => {
     ]);
   });
 
+  describe("when no community is left to read", () => {
+    const outcomeOf = (
+      status: CommunityAnswer["status"],
+      reason: string | null
+    ) => ({ reason, status, subreddit: null, subscribers: null });
+    const TOO_SMALL = outcomeOf("dropped", "it has fewer than 1,000 members");
+    const DOWN = outcomeOf("unanswered", "the archive answered HTTP 500.");
+    const AFTER_IT = outcomeOf(
+      "unanswered",
+      "not asked, after this: the archive answered HTTP 500"
+    );
+
+    const withAnswers = (
+      answers: Omit<CommunityAnswer, "name">[],
+      fromHackerNews: DemandSignal[] = []
+    ) => {
+      const names = answers.map((_, index) => `community${index}`);
+      const made = world({ planCall: plan(names) });
+      made.deps.checkCommunities.mockResolvedValue({
+        communities: answers.map((one, index) => ({
+          ...one,
+          name: names[index],
+        })),
+        ok: true,
+      });
+      made.answer.mockImplementation((sourceId) =>
+        answered(sourceId, fromHackerNews)
+      );
+      return made;
+    };
+
+    it.each([
+      [
+        "every name",
+        [DOWN, AFTER_IT],
+        "it did not say whether the 2 communities the AI named can be read (the archive answered HTTP 500).",
+      ],
+      [
+        "the only name, and gave no reason",
+        [outcomeOf("unanswered", null)],
+        "it did not say whether the community the AI named can be read.",
+      ],
+      [
+        "one name beside others that were dropped",
+        [TOO_SMALL, DOWN, TOO_SMALL],
+        "it did not say whether 1 of the 3 communities the AI named can be read (the archive answered HTTP 500), and the other 2 are not worth reading.",
+      ],
+    ])("is a failure of the archive that did not answer about %s", async (_, answers, why) => {
+      const { deps } = withAnswers(answers);
+      const outcome = await runIdeaFinding(deps, INPUT);
+      expect(outcome).toMatchObject({ ok: false, step: "fetch" });
+      expect(JSON.stringify(outcome)).toContain(`was not read: ${why}`);
+
+      // With posts from elsewhere the run goes on, and says the same of Reddit.
+      const { result } = await finished(
+        withAnswers(answers, auditPosts(1, 3)).deps
+      );
+      expect(result.lanes[1].outcome).toMatchObject({
+        detail: expect.stringContaining(`was not read: ${why}`),
+        kind: "refused",
+      });
+    });
+
+    it.each([
+      [
+        "every name was dropped",
+        [TOO_SMALL, TOO_SMALL],
+        "none of the communities the AI named is worth reading",
+      ],
+      [
+        "the AI named none",
+        [],
+        "the AI named no community where this market talks",
+      ],
+    ])("is no failure when %s: the run ends well and keeps the reason", async (_, answers, why) => {
+      for (const input of [INPUT, ONLY_REDDIT]) {
+        const { deps } = withAnswers(answers);
+        const { candidates, result } = await finished(deps, input);
+        expect(candidates).toEqual([]);
+        expect(result.communities.map(({ outcome }) => outcome.kind)).toEqual(
+          answers.map(() => "dropped")
+        );
+        expect(result.lanes[1].outcome).toMatchObject({
+          detail: expect.stringContaining(`was not read: ${why}`),
+          kind: "refused",
+        });
+        expect(result.thinReason).toContain("not a finding");
+      }
+    });
+
+    it("still ends the run when Hacker News is the one that failed", async () => {
+      const { answer, deps } = withAnswers([TOO_SMALL]);
+      answer.mockImplementation((sourceId) => refused(sourceId));
+      const outcome = await runIdeaFinding(deps, INPUT);
+      expect(outcome).toMatchObject({ ok: false, step: "fetch" });
+      expect(JSON.stringify(outcome)).toContain("hackernews gave an error.");
+      expect(JSON.stringify(outcome)).not.toContain("worth reading");
+    });
+  });
+
   it("names every community that was not read, and why", async () => {
     const names = ["a1", "b2", "c3", "d4", "e5", "f6", "g7", "small", "silent"];
     const { deps } = world({
@@ -920,6 +1023,121 @@ describe("what was not read", () => {
   });
 });
 
+describe("which quotes a problem keeps", () => {
+  type Written = {
+    by: "works-in-market" | "customer";
+    thread: string;
+    /** Posts with the same one hold the same sentence. */
+    says?: number;
+    on?: string;
+  };
+  const guest = (thread: string): Written => ({ by: "customer", thread });
+  const worker = (thread: string): Written => ({
+    by: "works-in-market",
+    thread,
+  });
+
+  /** A run whose model names the posts in this order. The places of the kept. */
+  async function keptOf(written: Written[]) {
+    const { answer, deps } = world();
+    const hoursOf = (index: number) => written[index].says ?? index;
+    answer.mockImplementation((sourceId, query) =>
+      answered(
+        sourceId,
+        query.sourceOptions?.["arctic-shift"]?.kind === "comments"
+          ? written.map(({ thread, on }, index) =>
+              post(
+                `${index}`,
+                `The night audit takes me ${hoursOf(index) + 2} hours. Case ${index}.`,
+                { publishedAt: on ?? "2026-11-03", threadId: `t3_${thread}` }
+              )
+            )
+          : []
+      )
+    );
+    const placeOf = (text = "") => Number(CASE_NUMBER.exec(text)?.[1]);
+    deps.classifyCall.mockImplementation((request) =>
+      Promise.resolve({
+        posts: postsIn(request).map(({ ref, text }) => ({
+          levels: { frequency: 5 },
+          pain: `The night audit takes hours, case ${placeOf(text)}.`,
+          ref,
+          span: text?.replace(CASE, ""),
+          speaker: written[placeOf(text)].by,
+        })),
+      })
+    );
+    deps.synthesiseCall.mockImplementation((request) =>
+      Promise.resolve({
+        problemStatement: "Night auditors lose hours to a manual audit.",
+        refs: postsIn(request)
+          .toSorted((a, b) => placeOf(a.problem) - placeOf(b.problem))
+          .map(({ ref }) => ref),
+        targetUser: "Night auditors",
+      })
+    );
+    const { candidates, result } = await finished(deps);
+    return {
+      places: candidates
+        .flatMap(({ quotes }) => quotes)
+        .map(({ url }) => Number(url.split("/").at(-2)))
+        .toSorted((a, b) => a - b),
+      thinReason: result.thinReason,
+    };
+  }
+
+  it.each<[string, Written[], number[]]>([
+    [
+      "the first six when they pass",
+      [...["a", "b", "c", "d"].map(worker), ...["e", "f", "g", "h"].map(guest)],
+      [0, 1, 2, 3, 4, 5],
+    ],
+    [
+      "two people who work in the market, named last",
+      [...["a", "b", "c", "d", "e"].map(guest), ...["f", "g", "h"].map(worker)],
+      [0, 1, 2, 3, 5, 6],
+    ],
+    [
+      "the only quote from a second thread, a guest's and named last",
+      [...Array.from({ length: 7 }, () => worker("a")), guest("b")],
+      [0, 1, 2, 3, 4, 7],
+    ],
+    [
+      "a sixth quote in place of a copy",
+      [
+        ...["a", "b"].map((thread) => ({ ...worker(thread), says: 0 })),
+        ...["c", "d", "e", "f", "g"].map(worker),
+      ],
+      [0, 2, 3, 4, 5, 6],
+    ],
+    [
+      "the copy that stands in a second thread, although the other is newer",
+      [
+        { ...worker("a"), on: "2026-12-01", says: 0 },
+        { ...worker("b"), says: 0 },
+        worker("a"),
+        guest("a"),
+      ],
+      [1, 2, 3],
+    ],
+  ])("keeps %s", async (_, written, places) => {
+    expect((await keptOf(written)).places).toEqual(places);
+  });
+
+  it("gives the reason that is true of all of them when none can pass", async () => {
+    const { places, thinReason } = await keptOf([
+      ...Array.from({ length: 6 }, () => guest("a")),
+      guest("b"),
+      worker("c"),
+    ]);
+    expect(places).toEqual([]);
+    // The first six alone would be "from one thread only".
+    expect(thinReason).toContain(
+      "fewer than 2 quotes from people who work in the market"
+    );
+  });
+});
+
 describe("what is not paid for", () => {
   it("writes up no problem that fewer than three posts share", async () => {
     const { answer, deps } = world();
@@ -1038,6 +1256,7 @@ describe("a post that talks to the model", () => {
       "Night auditors need auditpro.io",
       "Night auditors lose hours to Booking.com",
       "Ask u/somebody about the night audit",
+      "Night auditors need m.me/shop",
       "",
     ]) {
       const { deps } = withAttack();
@@ -1062,6 +1281,10 @@ describe("a post that talks to the model", () => {
       post("user", "The night audit is what u/somebody always fixes for us."),
       post("mail", "Write to somebody@spam.example about the night audit."),
       post("bare", "The night audit is gone since we have hotelfix.com/buy."),
+      post(
+        "chat",
+        "The night audit takes hours, message me at t.me/joe_audits."
+      ),
     ];
     answer.mockImplementation((sourceId, query) =>
       answered(
@@ -1150,6 +1373,23 @@ describe("an address in a text", () => {
     "auditpro\uFF0Eio",
     "auditpro.\u200Bio",
     "somebody@spam.example",
+    "See audit.guide/buy",
+    "Message me at t.me/joe_audits.",
+    "T.ME/+AbC123",
+    "t.me./joe",
+    "t.me?start=joe",
+    "m.me/shop",
+    "g.page/hotel",
+    "s.id/joe",
+    "j.mp/joe",
+    "x.com/joe",
+    "wa.me/15551234",
+    "telegram.dog/joe",
+    "linktr.ee/joe",
+    "forms.gle/abc",
+    "Write to joe.t.me",
+    "I am on t.me, name joe",
+    "Telegram @joe_audits",
   ])("refuses %j everywhere", (text) => {
     expect(holdsAddress(text)).toBe(true);
     expect(holdsUnquotableAddress(text, NONE)).toBe(true);
@@ -1161,6 +1401,11 @@ describe("an address in a text", () => {
     "The U.S. desk, i.e. St.Louis, runs v2.0 and/or v3",
     "I waited... nobody came.",
     "I do it from 11 p.m.to 2 a.m.at the desk",
+    "Open 24/7 and/or w/o staff, e.g./i.e. nobody",
+    "From 11 p.m./midnight to 7 a.m./8 a.m., 9.30am/10pm",
+    "It is $3.50/night or 3.5k/month in the U.S./Canada",
+    "A Ph.D./MD on v2.x/v3.x",
+    "Chains, e.g.hotels/motels, and U.S.based/owned ones",
   ])("leaves ordinary text alone: %j", (text) => {
     expect(holdsAddress(text)).toBe(false);
     expect(holdsUnquotableAddress(text, NONE)).toBe(false);
@@ -1170,7 +1415,8 @@ describe("an address in a text", () => {
     for (const text of [
       "It took hours.so I left",
       "Try auditpro.shop",
-      "See audit.guide/buy",
+      "Plan B.is what we do",
+      "It runs on Node.js/React",
     ]) {
       expect(holdsUnquotableAddress(text, NONE)).toBe(false);
       expect(holdsAddress(text)).toBe(true);

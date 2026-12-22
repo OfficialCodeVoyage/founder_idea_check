@@ -21,6 +21,7 @@ import { describeLanes } from "@/tools/platform/deep-research/lane-report";
 import {
   droppedNote,
   LANE_GAVE_UP,
+  noAnswerWhy,
   notReachedNote,
   notReadFailure,
   OUT_OF_TIME,
@@ -102,10 +103,19 @@ type ReadOutcome = { read: Read } & (
   | { state: "not-reached"; why: string }
 );
 
-/** What came of one source. */
+/**
+ * What came of one source.
+ *
+ * WHAT IS A FAILURE OF THE SOURCE IS DECIDED IN THIS FILE, by the list a reason is
+ * put in. It failed when it was needed and did not answer, or not in time, so that
+ * nobody knows what it holds. It did not fail when it answered and there was
+ * nothing to read. Both are told in the lane report. Only a failure can end a run.
+ */
 type Lane = {
   signals: (RunSignal & { signal: DemandSignal })[];
   failures: SignalFailure[];
+  /** Why it was not read, when that is no failure of the source. */
+  notRead: SignalFailure[];
 };
 
 type Reader = {
@@ -230,7 +240,40 @@ function toLane(
     const inPart = outcomes.some(({ state }) => state === "answered");
     failures.push(notReadFailure(descriptor, why, { inPart }));
   }
-  return { signals, failures };
+  return { signals, failures, notRead: [] };
+}
+
+/**
+ * PURE. The archive's lane when the check left no community to read. One name
+ * without an answer makes it a failure, also beside others that were dropped: that
+ * one might have been worth reading.
+ */
+function toLaneWithoutReads(
+  names: readonly string[],
+  answers: ReadonlyMap<string, CommunityAnswer>
+): Lane {
+  const unanswered = names.filter(
+    (name) => answers.get(name)?.status !== "dropped"
+  );
+  if (unanswered.length > 0) {
+    const reasons = unanswered.map((name) => answers.get(name)?.reason ?? null);
+    return {
+      failures: [
+        notReadFailure(ARCTIC_SHIFT, noAnswerWhy(names.length, reasons)),
+      ],
+      notRead: [],
+      signals: [],
+    };
+  }
+  const why =
+    names.length === 0
+      ? "the AI named no community where this market talks"
+      : "none of the communities the AI named is worth reading";
+  return {
+    failures: [],
+    notRead: [notReadFailure(ARCTIC_SHIFT, why)],
+    signals: [],
+  };
 }
 
 /** PURE. What became of one community's two reads. */
@@ -401,12 +444,7 @@ async function readArchive({
   graceMs: number;
 }): Promise<Lane & { communities: CheckedCommunity[] }> {
   if (plan.subreddits.length === 0) {
-    const why = "the AI named no community where this market talks";
-    return {
-      communities: [],
-      failures: [notReadFailure(ARCTIC_SHIFT, why)],
-      signals: [],
-    };
+    return { ...toLaneWithoutReads([], new Map()), communities: [] };
   }
 
   const check = await checkNames({
@@ -421,6 +459,7 @@ async function readArchive({
         toUnreadCommunity(name, undefined)
       ),
       failures: [check.failure],
+      notRead: [],
       signals: [],
     };
   }
@@ -470,19 +509,11 @@ async function readArchive({
       subscribers: answers.get(name)?.subscribers ?? null,
     };
   });
-  const lane = toLane(ARCTIC_SHIFT, outcomes);
-  return toRead.length > 0
-    ? { ...lane, communities }
-    : {
-        communities,
-        failures: [
-          notReadFailure(
-            ARCTIC_SHIFT,
-            "none of the communities the AI named was confirmed as worth reading"
-          ),
-        ],
-        signals: [],
-      };
+  const lane =
+    toRead.length > 0
+      ? toLane(ARCTIC_SHIFT, outcomes)
+      : toLaneWithoutReads(plan.subreddits, answers);
+  return { ...lane, communities };
 }
 
 /** Hacker News: the stories and the comments for each pain query. */
@@ -616,7 +647,12 @@ export async function readMarket(
     readMs: number;
     graceMs: number;
   }
-): Promise<MarketReading & { failed: SignalFailure[] }> {
+): Promise<
+  MarketReading & {
+    /** Failures of a source (`Lane`), and not every reason why one was not read. */
+    failed: SignalFailure[];
+  }
+> {
   const startedAt = deps.now();
   const { mode } = sources;
   const { off, open } = openSources(sources);
@@ -654,7 +690,7 @@ export async function readMarket(
     lanes: describeLanes({
       attempted: true,
       descriptors: IDEA_FINDING_SOURCES,
-      failures: [...off, ...failed],
+      failures: [...off, ...failed, ...(archive?.notRead ?? [])],
       signals: sanitizeSignals(signals.map(({ signal }) => signal)),
     }),
     signals,

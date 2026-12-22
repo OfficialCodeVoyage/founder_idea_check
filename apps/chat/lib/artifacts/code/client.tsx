@@ -8,6 +8,7 @@ import {
 } from "@/components/console";
 import { Artifact, type ArtifactMetadata } from "@/components/create-artifact";
 import { copyArtifactToClipboard } from "@/lib/artifacts/copy-to-clipboard";
+import { ARTIFACT_REQUESTS } from "@/lib/clicked-messages";
 import { config } from "@/lib/config";
 import { generateUUID, getLanguageFromFileName } from "@/lib/utils";
 import { loadPyodideRuntime } from "./pyodide-loader";
@@ -294,7 +295,7 @@ export const codeArtifact = new Artifact<"code", CodeArtifactMetadata>({
           parts: [
             {
               type: "text",
-              text: "Add comments to the code snippet for understanding",
+              text: ARTIFACT_REQUESTS.addComments,
             },
           ],
           metadata: {
@@ -315,7 +316,7 @@ export const codeArtifact = new Artifact<"code", CodeArtifactMetadata>({
           parts: [
             {
               type: "text",
-              text: "Add logs to the code snippet for debugging",
+              text: ARTIFACT_REQUESTS.addLogs,
             },
           ],
           metadata: {

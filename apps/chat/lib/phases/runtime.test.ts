@@ -1,5 +1,6 @@
 import { MockLanguageModelV3 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { continueDocumentText, planRequestText } from "@/lib/clicked-messages";
 import { GATE_TRANSCRIPT_BUDGET_TOKENS } from "@/lib/phases/context";
 
 /**
@@ -1065,6 +1066,82 @@ describe("runPostTurnPhasePass / the lasting guard of a picked project", () => {
     const systemBlock = await buildPhaseSystemBlock({ projectId: PROJECT_ID });
     expect(systemBlock.includes('a "yes" does not count')).toBe(
       c.openCriteria.length > 0
+    );
+  });
+});
+
+/**
+ * A follow-up question is a model's, written from the last two messages, and it
+ * can repeat the suggestion. A click sends it as the founder's message.
+ */
+describe("runPostTurnPhasePass / a message the founder only clicked", () => {
+  const QUESTION = "How many night auditors match the card totals by hand?";
+  const LAST_LINE = "Night auditors match the card totals by hand";
+
+  it.each([
+    { what: "a follow-up question", sent: QUESTION, isStored: false },
+    {
+      what: "a follow-up question clicked half-written",
+      sent: "How many night auditors match",
+      isStored: false,
+    },
+    {
+      what: "the plan request of the gate card",
+      sent: planRequestText("Night auditors match totals"),
+      isStored: false,
+    },
+    {
+      what: "the request to finish a document",
+      sent: continueDocumentText({ stoppedAfter: LAST_LINE, title: "Plan" }),
+      isStored: false,
+    },
+    {
+      what: "a sentence of their own",
+      sent: "Our night auditors match the totals by hand",
+      isStored: true,
+    },
+  ])("$what: stored as the problem = $isStored", async (c) => {
+    getProjectById.mockResolvedValue({ startedFromSuggestion: true });
+    getProjectFacts.mockResolvedValue([]);
+    const opening = message("a0", "assistant", "What do they do?", null);
+    getAllMessagesByChatId.mockResolvedValue([
+      {
+        ...opening,
+        parts: [
+          ...opening.parts,
+          {
+            data: { suggestions: ["Who is it?", QUESTION] },
+            type: "data-followupSuggestions",
+          },
+        ],
+      },
+      message("u1", "user", c.sent, "a0"),
+      message("a1", "assistant", "Noted.", "u1"),
+    ]);
+    useModels(
+      judgeBody(),
+      JSON.stringify({
+        facts: [
+          {
+            confidence: 95,
+            evidence: c.sent,
+            key: "problem_statement",
+            value: "Night auditors match card totals by hand",
+          },
+        ],
+      })
+    );
+
+    await runPostTurnPhasePass({
+      projectId: PROJECT_ID,
+      userId: OWNER_ID,
+      chatId: CHAT_ID,
+      assistantMessageId: "a1",
+    });
+
+    const facts = upsertProjectFacts.mock.calls.at(0)?.[0].facts ?? [];
+    expect(facts.map((f: { value: string }) => f.value)).toEqual(
+      c.isStored ? [c.sent] : []
     );
   });
 });

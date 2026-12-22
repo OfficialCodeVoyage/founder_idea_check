@@ -19,7 +19,12 @@ import { ISSUES_URL } from "@/lib/project-links";
  *   each is its adapter in `lib/listings/adapters/`;
  * - "TrustMRR's listings are never sent to an AI model":
  *   `lib/listings/sources.ts::isModelSafe` is the one way into the model match
- *   (`lib/listings/match.ts`), and TrustMRR fails it.
+ *   (`lib/listings/match.ts`), and TrustMRR fails it;
+ * - "Find a problem": what is read and from where is
+ *   `lib/idea-finding/harvest.ts`, what reaches a model is its `plan.ts`,
+ *   `relevance.ts`, `classify.ts` and `synthesise.ts`, what is stored is
+ *   `lib/idea-finding/types.ts`, and the delete button is
+ *   `components/idea-finding/delete-run-button.tsx`.
  * If a deployment of this app is ever offered to other people, this page is not
  * enough for it and must be rewritten by whoever runs it.
  */
@@ -27,7 +32,7 @@ export default function PrivacyPage() {
   const providers = config.services.aiProviders.join(", ");
 
   return (
-    <main className="prose dark:prose-invert container mx-auto max-w-3xl py-10">
+    <main className="prose dark:prose-invert container mx-auto max-w-3xl px-4 py-10 [overflow-wrap:anywhere]">
       <h1>{config.policies.privacy.title}</h1>
       {config.policies.privacy.lastUpdated ? (
         <p>
@@ -57,6 +62,12 @@ export default function PrivacyPage() {
           Your searches for businesses for sale and the listings they found.
         </li>
         <li>
+          Your runs of &ldquo;Find a problem&rdquo;, when the operator has
+          switched it on: the market you typed, the problems that were found,
+          and the public posts they quote, with their links and dates but
+          without their authors&apos; names.
+        </li>
+        <li>
           Your sign-in details: name and email address, or the profile that your
           sign-in provider returns.
         </li>
@@ -75,8 +86,11 @@ export default function PrivacyPage() {
       <p>
         The operator can read all of it. Deleting a chat in the app removes it
         from the database, but not from the short-lived entries above before
-        they expire. The operator can remove everything by deleting the database
-        and clearing Redis. The maintainers cannot see or delete it.
+        they expire. Deleting a run of &ldquo;Find a problem&rdquo; on its page
+        removes its problems and its quotes. A project you started from it
+        stays, with the problem and the target user that were suggested. The
+        operator can remove everything by deleting the database and clearing
+        Redis. The maintainers cannot see or delete it.
       </p>
 
       <h2>What is sent to AI providers</h2>
@@ -96,6 +110,23 @@ export default function PrivacyPage() {
         operator runs, or DuckDuckGo) by default, and GitHub or a public archive
         of Reddit posts when the operator turns those on. Those sites see the
         queries and the operator&apos;s IP address, not your account.
+      </p>
+
+      <h2>What is sent when you look for a problem</h2>
+      <p>
+        &ldquo;Find a problem&rdquo; sends the market you type to an AI model,
+        which writes search queries and names Reddit communities. The queries go
+        to the public search of Hacker News, and the community names to the
+        public archive of Reddit posts when the operator has turned it on. Those
+        sites see them and the operator&apos;s IP address, not your account. The
+        posts that come back are sent to the AI providers named above, to
+        compare them with your market and to pick out the problems in them.
+      </p>
+      <p>
+        When you start a project from a problem, the suggested problem and
+        target user become part of it, marked as suggestions, and go to the AI
+        provider with its other facts. The quotes do not: they are only shown to
+        you.
       </p>
 
       <h2>What is sent to marketplaces of businesses for sale</h2>

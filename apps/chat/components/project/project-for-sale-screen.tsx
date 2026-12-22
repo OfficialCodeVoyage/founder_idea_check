@@ -1,12 +1,9 @@
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { z } from "zod";
-import {
-  ForSaleHeader,
-  ForSaleSkeleton,
-} from "@/components/listings/for-sale-frame";
 import { readLatestScan } from "@/components/listings/latest-scan";
 import { ScanPanel } from "@/components/listings/scan-panel";
+import { ScreenHeader, ScreenSkeleton } from "@/components/screen-frame";
 import { getProjectFacts } from "@/lib/db/phase-queries";
 import { getProjectById } from "@/lib/db/queries";
 import { ideaTextFromFacts } from "@/lib/listings/idea-text";
@@ -31,7 +28,7 @@ export function ProjectForSaleScreen({
 }) {
   return (
     <div className="flex h-dvh min-h-0 flex-col">
-      <Suspense fallback={<ForSaleSkeleton />}>
+      <Suspense fallback={<ScreenSkeleton />}>
         <ProjectForSaleContent params={params} />
       </Suspense>
     </div>
@@ -65,7 +62,7 @@ async function ProjectForSaleContent({
 
   return (
     <>
-      <ForSaleHeader detail="For sale" title={project.name} />
+      <ScreenHeader detail="For sale" title={project.name} />
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         <p className="max-w-2xl text-muted-foreground text-sm">
           Could you buy this instead of building it? A scan looks for businesses

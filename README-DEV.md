@@ -115,7 +115,8 @@ TrustMRR, Acquire.com and Flippa are barred in hosted mode. Why each marketplace
 
 ## Market idea finding
 
-Off, and without a screen so far: `features.ideaFinding` in `apps/chat/chat.config.ts`. The plan and the build order are in
+Off by default: `features.ideaFinding` in `apps/chat/chat.config.ts`. With it on, "Find a problem" is in the main menu
+(`/idea-finding`); with it off that page is not found. The plan and the build order are in
 [the spec](docs/specs/market-idea-finding.md). A run reads public posts about a market and proposes problems worth
 testing. It needs, in `.env.local`:
 

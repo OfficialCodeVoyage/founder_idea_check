@@ -35,6 +35,7 @@ import {
   type ArtifactKind,
   artifactKinds,
 } from "@/lib/artifacts/artifact-kind";
+import { continueDocumentText, startAgainText } from "@/lib/clicked-messages";
 
 /**
  * The prefix stamped into `tool_errorText` when the server marks a dead input
@@ -476,10 +477,9 @@ function continueRequest(
   toolType: string | undefined
 ): string {
   if (!salvage.salvaged) {
-    return `The previous attempt at ${whatWasBeingWritten(toolType)} was cut off before anything usable arrived. Please do it again from the beginning.`;
+    return startAgainText(whatWasBeingWritten(toolType));
   }
-  const named = salvage.title ? ` of “${salvage.title}”` : "";
-  return `Continue the document${named} from exactly where it stopped. The last line that arrived was: “${salvage.stoppedAfter}”. Resume from that point — do not restart and do not repeat what is already written.`;
+  return continueDocumentText(salvage);
 }
 
 /**

@@ -37,12 +37,16 @@ paths:
 - **A guarded project stores only the founder's own words** (ADR-0007): under every key until `problem_statement` and
   `target_user` are both established, then under those two for good. `extract.ts::guardedKeys` decides which, for the
   prompt and for `reconcileFacts`, which checks each such write with `founder-words.ts::founderWordsFor`, because the
-  extractor also reads the assistant repeating the suggestion, and stores the quote, not the extractor's value. An
+  extractor also reads the assistant repeating the suggestion, and stores the quote, not the extractor's value. The text
+  the app puts in the idea box (`lib/idea-finding/pick-text.ts::PICK_TEXT`) is sent as a user message and is not the
+  founder's words: `founder-words.ts::typedPassages` takes it out first, and a changed sentence of it is refused whole. A
+  message sent with one click (a follow-up question, "Plan how to find out", a document's buttons) is not either:
+  `runtime.ts::toTranscript` marks it. Every such wording stands in `lib/clicked-messages.ts`, a new button's too. An
   established fact is only ever extended (`founder-words.ts::extendStatement`), never replaced by a later sentence.
   Guarded is `Project.startedFromSuggestion`, never worked out from the facts or from
   `ProblemCandidate.pickedProjectId`: both can be deleted. An unguarded project must never reach the check. Guards:
   `extract.test.ts` ("only the founder's words replace a suggestion"), `runtime.test.ts` ("the lasting guard of a picked
-  project").
+  project", "a message the founder only clicked").
 - **A suggestion's text comes from strangers: print it on one line, with its marker, or not at all** (ADR-0007). A line
   break in it forges an unmarked fact in a list where a line is a fact. `ProblemCandidateSchema` cleans it before it is
   stored, and `gate.ts::renderFacts` and `lib/export/grounding.ts::groundFact` again when it is printed. It is never a

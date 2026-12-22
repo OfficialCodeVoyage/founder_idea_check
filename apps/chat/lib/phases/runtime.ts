@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { getLanguageModel } from "@/lib/ai/providers";
 import { countTextTokens } from "@/lib/ai/token-utils";
 import type { ChatMessage } from "@/lib/ai/types";
+import { isClickedMessage } from "@/lib/clicked-messages";
 import { config } from "@/lib/config";
 import type { CostAccumulator } from "@/lib/credits/cost-accumulator";
 import {
@@ -200,6 +201,15 @@ function transcriptPartText(part: MessagePart): string | null {
   return null;
 }
 
+/** The questions the app offered under its replies, to be sent with a click. */
+function offeredFollowUps(messages: readonly ChatMessage[]): string[] {
+  return messages.flatMap((message) =>
+    message.parts.flatMap((part) =>
+      part.type === "data-followupSuggestions" ? part.data.suggestions : []
+    )
+  );
+}
+
 /**
  * Messages → the turns the gate judge, the extractor and the persona pass read.
  * Exported because lib/personas/runtime.ts reads the same transcript. It kept
@@ -209,8 +219,17 @@ function transcriptPartText(part: MessagePart): string | null {
  *
  * A turn with nothing to contribute (no text, no document) is dropped, which
  * is what lastExchange's "anchored on the user turn" rule is written against.
+ *
+ * A message the founder clicked and did not write is marked. `offeredIn` is where
+ * the follow-up questions are looked for: the whole chat when `messages` is only
+ * its live path, because a question can stand under a parallel reply that is not
+ * on it.
  */
-export function toTranscript(messages: ChatMessage[]): TranscriptTurn[] {
+export function toTranscript(
+  messages: ChatMessage[],
+  offeredIn: readonly ChatMessage[] = messages
+): TranscriptTurn[] {
+  const followUps = offeredFollowUps(offeredIn);
   const turns: TranscriptTurn[] = [];
   // A declined reply and the founder message it answered are read by no model
   // (`withoutRefusedTurns`): not by the judge, the extractor or the persona.
@@ -223,9 +242,11 @@ export function toTranscript(messages: ChatMessage[]): TranscriptTurn[] {
       .filter((t): t is string => t !== null)
       .join("\n")
       .trim();
-    if (text.length > 0) {
-      turns.push({ role: m.role, text });
+    if (text.length === 0) {
+      continue;
     }
+    const isClicked = m.role === "user" && isClickedMessage(text, followUps);
+    turns.push({ role: m.role, text, ...(isClicked && { isClicked }) });
   }
   return turns;
 }
@@ -716,7 +737,10 @@ async function runPhasePass({
   // getAllMessagesByChatId deliberately does NOT — the branch switcher and
   // getThreadUpToMessageId both need every sibling — so the selection happens
   // here, at the one consumer that wants judged evidence rather than raw rows.
-  const chatTranscript = toTranscript(selectActiveThread(chatMessages));
+  const chatTranscript = toTranscript(
+    selectActiveThread(chatMessages),
+    chatMessages
+  );
   const known = priorRows.map((r) => ({
     key: r.key,
     value: r.value,

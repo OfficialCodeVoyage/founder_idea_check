@@ -1,3 +1,5 @@
+import { EXAMPLE_IDEAS } from "@/lib/example-ideas";
+import { PICK_TEXT } from "@/lib/idea-finding/pick-text";
 import { norm } from "@/lib/utils/norm";
 import {
   type ExtractedFact,
@@ -61,11 +63,15 @@ const WORD = new RegExp(`[${WORD_CHARS}]{2,}|\\p{N}`, "gu");
 /** "The dentist" and "Dentists" are the same answer. Never "HR" or "gas". */
 const PLURAL_S = /(?<=.{3})s$/u;
 
-function tellingWords(text: string): string[] {
+function wordsOf(text: string, ignored?: ReadonlySet<string>): string[] {
   const words = norm(text).toLowerCase().match(WORD) ?? [];
   return words
-    .filter((word) => !UNTELLING_WORDS.has(word))
+    .filter((word) => !ignored?.has(word))
     .map((word) => word.replace(PLURAL_S, ""));
+}
+
+function tellingWords(text: string): string[] {
+  return wordsOf(text, UNTELLING_WORDS);
 }
 
 /** What a model puts around a quote. Not "$" or "%": those are part of it. */
@@ -153,14 +159,49 @@ function isAsked(text: string, start: number, end: number): boolean {
   return false;
 }
 
+/** A stretch of a message, and where in the whole message it stands. */
+type Passage = { text: string; message: string; at: number };
+
+/** In order. One that is not found stands at -1. */
+function inMessage(texts: readonly string[], message: string): Passage[] {
+  const whole = norm(message);
+  let from = 0;
+  return texts.map((text) => {
+    const at = whole.indexOf(text, from);
+    from = at < 0 ? from : at + text.length;
+    return { at, message: whole, text };
+  });
+}
+
 /**
- * The parts as they stand in `text`, or null when one is missing or is asked.
+ * Asked in the passage, or in the message it was taken from: "Do auditors match
+ * totals by hand, and can you then help me plan interviews?" ends in a sentence
+ * of the app's, which takes the question mark with it.
+ */
+function isAskedIn(
+  { text, message, at }: Passage,
+  start: number,
+  end: number
+): boolean {
+  return (
+    at < 0 ||
+    isAsked(text, start, end) ||
+    isAsked(message, at + start, at + end)
+  );
+}
+
+/**
+ * The parts as they stand in a passage, or null when one is missing or is asked.
  *
  * Case is ignored, because a model capitalises a quote it starts a sentence
  * with. Whole words only: "HR" is not found in "three". In order, because that
  * is what an ellipsis claims.
  */
-function findInOrder(text: string, parts: readonly string[]): string | null {
+function findInOrder(
+  passage: Passage,
+  parts: readonly string[]
+): string | null {
+  const { text } = passage;
   const found: string[] = [];
   let from = 0;
   for (const part of parts) {
@@ -170,7 +211,7 @@ function findInOrder(text: string, parts: readonly string[]): string | null {
     );
     pattern.lastIndex = from;
     const match = pattern.exec(text);
-    if (match === null || isAsked(text, match.index, pattern.lastIndex)) {
+    if (match === null || isAskedIn(passage, match.index, pattern.lastIndex)) {
       return null;
     }
     found.push(asWritten(text, match.index, pattern.lastIndex));
@@ -180,11 +221,128 @@ function findInOrder(text: string, parts: readonly string[]): string | null {
 }
 
 /**
+ * THE APP'S OWN SENTENCES IN A FOUNDER'S MESSAGE.
+ *
+ * The first message of a picked project is `PICK_TEXT`, which the app wrote and
+ * the founder only sent. It can share a word with any suggestion ("posts",
+ * "interviews"), so left in it would state one that nobody has stated. An example
+ * idea can stand beside it, put there with one click, and states a whole problem.
+ */
+const SENTENCE_BREAK = /(?<=[.!?\u3002\uFF01\uFF1F])\s+|\n/u;
+const APP_SENTENCES = [PICK_TEXT, ...EXAMPLE_IDEAS.map(({ text }) => text)]
+  .flatMap((text) => text.split(SENTENCE_BREAK))
+  .filter((sentence) => sentence.length > 0)
+  .map((sentence) => ({
+    sentence,
+    telling: new Set(tellingWords(sentence)),
+    words: wordsOf(sentence),
+  }));
+
+/** One of them word for word, whatever the case, line breaks and punctuation. */
+const APP_SENTENCE = new RegExp(
+  `(?<![${WORD_CHARS}])(?:${APP_SENTENCES.map(({ sentence }) =>
+    (sentence.match(new RegExp(`[${WORD_CHARS}]+`, "gu")) ?? []).join(
+      `[^${WORD_CHARS}]+`
+    )
+  ).join("|")})(?![${WORD_CHARS}])[.!?]*`,
+  "giu"
+);
+
+/** This many of our words in a row are a piece of our sentence, not a chance. */
+const APP_PASSAGE_WORDS = 4;
+
+/**
+ * How much of an app sentence is still in `words`: the words the two have in the
+ * same order, and whether a run of `APP_PASSAGE_WORDS` with a telling word in it
+ * was left as it stood ("what the problem is" is anybody's).
+ */
+function keptOf(
+  words: readonly string[],
+  app: (typeof APP_SENTENCES)[number]
+): { inOrder: number; hasPassage: boolean } {
+  let hasPassage = false;
+  let above = app.words.map(() => ({ inOrder: 0, run: 0 }));
+  for (const [at, word] of words.entries()) {
+    const row: typeof above = [];
+    for (const [i, appWord] of app.words.entries()) {
+      const before = above[i - 1] ?? { inOrder: 0, run: 0 };
+      if (word !== appWord) {
+        const left = row[i - 1]?.inOrder ?? 0;
+        row.push({ inOrder: Math.max(above[i].inOrder, left), run: 0 });
+        continue;
+      }
+      const run = before.run + 1;
+      row.push({ inOrder: before.inOrder + 1, run });
+      hasPassage ||=
+        run >= APP_PASSAGE_WORDS &&
+        words.slice(at + 1 - run, at + 1).some((w) => app.telling.has(w));
+    }
+    above = row;
+  }
+  return { hasPassage, inOrder: above.at(-1)?.inOrder ?? 0 };
+}
+
+/**
+ * An app sentence the founder changed. Which of its words are then theirs cannot
+ * be told, so ALL OF IT IS REFUSED: they are asked again, and a wrong yes would
+ * open the gate.
+ *
+ * Beside a sentence of ours it is enough that most of its words, or a passage,
+ * are ours. Alone in a message it must also hold most of our sentence, or a
+ * founder who happens to write four of our words would never be heard.
+ */
+function isChangedAppSentence(sentence: string, isBesideOurs: boolean) {
+  const words = wordsOf(sentence);
+  return APP_SENTENCES.some((app) => {
+    if (!words.some((word) => app.telling.has(word))) {
+      return false;
+    }
+    const { hasPassage, inOrder } = keptOf(words, app);
+    const isMostlyOurs = inOrder > 1 && inOrder * 2 > words.length;
+    return (
+      (isMostlyOurs || hasPassage) &&
+      (isBesideOurs || inOrder * 2 > app.words.length)
+    );
+  });
+}
+
+/**
+ * PURE. What the founder typed, without the app's sentences. In passages, and a
+ * quote must stand in one of them: what was written before a sentence of ours and
+ * what was written after it are two statements, not one.
+ *
+ * A message with nothing of ours in it is one passage, unchanged.
+ */
+function typedPassages(text: string): string[] {
+  const pieces = text.split(APP_SENTENCE);
+  const isBesideOurs =
+    pieces.length > 1 ||
+    text
+      .split(SENTENCE_BREAK)
+      .some((sentence) => isChangedAppSentence(sentence, false));
+
+  const passages: string[][] = [];
+  for (const piece of pieces) {
+    passages.push([]);
+    for (const sentence of piece.split(SENTENCE_BREAK)) {
+      if (isChangedAppSentence(sentence, isBesideOurs)) {
+        passages.push([]);
+      } else {
+        passages.at(-1)?.push(sentence);
+      }
+    }
+  }
+  return passages.map((sentences) => norm(sentences.join(" ")));
+}
+
+/**
  * PURE. The founder's own words behind an extracted fact, or null when this
  * exchange holds none.
  *
- *  1. Every quoted part of the evidence stands in one of the founder's own
- *     messages. An interviewer repeating the suggestion does not count.
+ *  1. Every quoted part of the evidence stands in what the founder typed in one
+ *     message (`typedPassages`). An interviewer repeating the suggestion does not
+ *     count, and neither does the text the app put in the idea box, nor a message
+ *     sent with a click (`TranscriptTurn.isClicked`).
  *  2. Those words and the extractor's value share a telling word. Without this,
  *     "is it that night audits take hours?" answered by "yes, exactly" would
  *     count as stating it.
@@ -204,11 +362,11 @@ export function founderWordsFor(
   if (parts.length === 0) {
     return null;
   }
-  for (const message of turn) {
-    if (message.role !== "user") {
-      continue;
-    }
-    const words = findInOrder(norm(message.text), parts);
+  const typed = turn
+    .filter((message) => message.role === "user" && !message.isClicked)
+    .flatMap((message) => inMessage(typedPassages(message.text), message.text));
+  for (const passage of typed) {
+    const words = findInOrder(passage, parts);
     if (words === null) {
       continue;
     }

@@ -40,6 +40,15 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
   extractor's value. Words of agreement, quantity and filler are not telling, so "yes, that is exactly the problem"
   states nothing. A question states nothing either ("does it hit other hotels?"). When the extractor returns a fact twice,
   the one in the founder's words is kept, whatever its confidence.
+- The first message of a picked project is a text the app wrote (`apps/chat/lib/idea-finding/pick-text.ts::PICK_TEXT`) and
+  the founder only sent. Its sentences are taken out before the founder's words are looked for, whatever their case and
+  line breaks, and no quote may reach across one (`founder-words.ts::typedPassages`). A sentence of it the founder changed
+  is refused whole, because which of its words are theirs cannot be told. What they add around it counts. The example ideas
+  under the box (`apps/chat/lib/example-ideas.ts`) are the app's text too and are treated the same.
+- A message the founder sends with one click is not their words either: a follow-up question is a model's and can repeat
+  the suggestion, and the request to finish a document quotes the assistant. Such a message is recognised by its text
+  (`apps/chat/lib/clicked-messages.ts`, and the follow-up questions stored with the chat), so no column says it. A founder
+  who types one word for word is asked again.
 - What is stored under a guarded key is the founder's quoted words, not the extractor's rewrite, so a fact never claims
   more than was said. A fact the founder has already stated is never replaced by a later sentence, only extended, by adding
   the quoted words after it. So a correction stands beside what it corrects, and the judge reads both. The upsert then
@@ -70,8 +79,8 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
   the extractor works out is not. The stricter mistake is the one we accept.
 - Facts in a guarded project read as quotes, not as tidy sentences, also in the export. One the founder came back to reads
   as several, and a correction made in the chat stands after what it corrects. Correct on the facts screen replaces it.
-- The check on the extractor's joined sentence compares words, not meaning. One that puts the founder's own words into
-  another order can still say something they did not.
+- A founder who writes a sentence of their own that is mostly one of the app's ("I plan interviews with people who might
+  never come") is refused as well, and has to say it in other words or on the facts screen.
 - Some agreement still passes: one that repeats a word of the suggestion ("yes, for most hotels"), or one in another
   language than English. What is stored is that sentence and nothing more, and the judge reads it as it stands. A quote cut
   out of a denial would pass too; the judge also reads the transcript.

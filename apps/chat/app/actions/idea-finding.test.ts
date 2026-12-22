@@ -213,6 +213,7 @@ describe("startIdeaFindingRun, once money is spent", () => {
     const model = answers(PLAN);
     mocks.getLanguageModel.mockResolvedValue(model);
     expect(await startIdeaFindingRun({ market: " hotels " })).toEqual({
+      lastStartId: expect.any(String),
       runId: RUN_ID,
       spentCents: 2,
       status: "finished",

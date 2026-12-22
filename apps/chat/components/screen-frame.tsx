@@ -1,11 +1,12 @@
 import { SidebarTrigger } from "@/components/ui/sidebar";
 
 /**
- * The header of both for-sale screens. Below the sidebar's own breakpoint the
- * sidebar is a drawer, so the button that opens it has to be on the page or a
- * phone has no way to leave.
+ * The header of a screen with a title and a scrolling body: both for-sale screens
+ * and "Find a problem". Below the sidebar's own breakpoint the sidebar is a
+ * drawer, so the button that opens it has to be on the page or a phone has no way
+ * to leave.
  */
-export function ForSaleHeader({
+export function ScreenHeader({
   detail,
   title,
 }: {
@@ -25,7 +26,7 @@ export function ForSaleHeader({
   );
 }
 
-export function ForSaleSkeleton() {
+export function ScreenSkeleton() {
   return (
     <>
       <div className="flex shrink-0 flex-wrap items-baseline gap-2 border-b px-4 py-3">

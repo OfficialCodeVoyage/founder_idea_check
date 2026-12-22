@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Artifact, type ArtifactMetadata } from "@/components/create-artifact";
 import { SpreadsheetEditor } from "@/components/sheet-editor";
 import { copyArtifactToClipboard } from "@/lib/artifacts/copy-to-clipboard";
+import { ARTIFACT_REQUESTS } from "@/lib/clicked-messages";
 import { config } from "@/lib/config";
 
 export type SheetArtifactMetadata = Record<string, unknown>;
@@ -103,9 +104,7 @@ export const sheetArtifact = new Artifact<"sheet", SheetArtifactMetadata>({
       onClick: ({ sendMessage, storeApi }) => {
         sendMessage({
           role: "user",
-          parts: [
-            { type: "text", text: "Can you please format and clean the data?" },
-          ],
+          parts: [{ type: "text", text: ARTIFACT_REQUESTS.cleanData }],
           metadata: {
             selectedModel: config.ai.tools.sheet.format,
             createdAt: new Date(),
@@ -124,7 +123,7 @@ export const sheetArtifact = new Artifact<"sheet", SheetArtifactMetadata>({
           parts: [
             {
               type: "text",
-              text: "Can you please analyze and visualize the data by creating a new code artifact in python?",
+              text: ARTIFACT_REQUESTS.analyzeData,
             },
           ],
           metadata: {

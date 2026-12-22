@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
+import { PickedFrom } from "@/components/idea-finding/picked-from";
 import { AssertFactForm } from "@/components/project/assert-fact-form";
 import { FactRow } from "@/components/project/fact-row";
 import { getProjectFacts, getProjectPhases } from "@/lib/db/phase-queries";
@@ -53,6 +54,13 @@ function ProjectFactsSkeleton() {
     </>
   );
 }
+
+const INTRO =
+  "Everything the interview established, in the extractor's own words. These are what the gate counts, and what the persona, the simulation and the export are all built from — so a wrong one is worth fixing.";
+
+/** While a suggestion is on the list, "these are what the gate counts" is untrue. */
+const INTRO_WITH_SUGGESTIONS =
+  "Everything the interview established, and what Find a problem suggested. The ones marked SUGGESTED count for nothing until you say them in your own words. The others are what the gate counts, and what the persona, the simulation and the export are all built from, so a wrong one is worth fixing.";
 
 const PHASE_TITLE = new Map(PHASES.map((phase) => [phase.key, phase.title]));
 
@@ -121,12 +129,14 @@ async function ProjectFactsContent({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <p className="mb-4 max-w-2xl text-muted-foreground text-sm">
-          Everything the interview established, in the extractor's own words.
-          These are what the gate counts, and what the persona, the simulation
-          and the export are all built from — so a wrong one is worth fixing.
-          Correcting a fact marks it as YOUR assertion rather than something a
-          customer said, and the gate is told the difference.
+          {suggestedCount > 0 ? INTRO_WITH_SUGGESTIONS : INTRO} Correcting a
+          fact marks it as YOUR assertion rather than something a customer said,
+          and the gate is told the difference.
         </p>
+
+        {project.startedFromSuggestion ? (
+          <PickedFrom projectId={projectId} userId={project.userId} />
+        ) : null}
 
         <AssertFactForm
           availableKeys={availableKeys}

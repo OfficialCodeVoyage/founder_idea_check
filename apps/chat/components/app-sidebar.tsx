@@ -1,8 +1,8 @@
-import { Cpu } from "lucide-react";
-import { ForSaleButton } from "@/components/for-sale-button";
+import { Cpu, MessageSquareQuote, Store } from "lucide-react";
 import { InternalLink } from "@/components/internal-link";
 import { NewChatButton } from "@/components/new-chat-button";
 import { SearchChatsButton } from "@/components/search-chats";
+import { SidebarPageButton } from "@/components/sidebar-page-button";
 import { SidebarTopRow } from "@/components/sidebar-top-row";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -15,6 +15,7 @@ import {
   SidebarMenuItem,
   SidebarSeparator,
 } from "@/components/ui/sidebar";
+import { config } from "@/lib/config";
 import { AppSidebarHistoryConditional } from "./app-sidebar-history-conditional";
 import { SidebarUserNav } from "./sidebar-user-nav";
 
@@ -35,8 +36,21 @@ export function AppSidebar() {
           <SidebarMenuItem>
             <SearchChatsButton />
           </SidebarMenuItem>
+          {config.features.ideaFinding ? (
+            <SidebarMenuItem>
+              <SidebarPageButton
+                href="/idea-finding"
+                icon={<MessageSquareQuote className="size-4" />}
+                label="Find a problem"
+              />
+            </SidebarMenuItem>
+          ) : null}
           <SidebarMenuItem>
-            <ForSaleButton />
+            <SidebarPageButton
+              href="/for-sale"
+              icon={<Store className="size-4" />}
+              label="Businesses for sale"
+            />
           </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton asChild tooltip="Models">

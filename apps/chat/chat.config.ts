@@ -37,8 +37,8 @@ const config = defineConfig({
   features: {
     attachments: false, // needs Vercel Blob; re-enable when storage is wired
     parallelResponses: true,
-    // Market idea finding. Off until its screens and its first paid run are done
-    // (docs/specs/market-idea-finding.md, build order 6 and 7).
+    // Market idea finding, "Find a problem" in the menu. Off until its first paid
+    // run is done (docs/specs/market-idea-finding.md, build order 7).
     ideaFinding: false,
   },
   legal: {

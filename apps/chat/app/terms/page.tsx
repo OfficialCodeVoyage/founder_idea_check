@@ -18,7 +18,7 @@ export default function TermsPage() {
   const providers = config.services.aiProviders.join(", ");
 
   return (
-    <main className="prose dark:prose-invert container mx-auto max-w-3xl py-10">
+    <main className="prose dark:prose-invert container mx-auto max-w-3xl px-4 py-10 [overflow-wrap:anywhere]">
       <h1>{config.policies.terms.title}</h1>
       {config.policies.terms.lastUpdated ? (
         <p>

@@ -22,9 +22,12 @@ teaches that gates are decoration. Idea finding has no gate; the new project's g
 3. **Harvest → analyse → synthesise** (below) in one server action, while the form shows a waiting state.
 4. **Browse:** 5–10 ranked cards with statement, target user, F×I×W×P and band, thread and community counts, and 3–6
    quotes with source, date and link (fewer cards only with a written reason), then the lane report.
-5. **Pick:** opens the home screen's idea box with a short text that does not contain the statement. Start creates a
-   Project named after the market and the rank ("Hotels, problem 3"), with facts `problem_statement` and `target_user`
-   of origin `idea-finding`. Its first chat asks the founder to restate both in their own words and to plan interviews.
+5. **Pick:** opens the home screen's idea box with a short text that contains neither the statement, the target user nor
+   the market (`pick-text.ts::PICK_TEXT`). Start creates a Project named after the market and the rank ("Hotels,
+   problem 3"), with facts `problem_statement` and `target_user` of origin `idea-finding`. Its first chat asks the founder
+   to restate both in their own words and to plan interviews. The founder can add to the text. The pick holds only while
+   the box still says "I picked a problem from public posts."; without that sentence Start makes an ordinary project, and
+   the box says so.
 
 ## Scope
 **In (v1):** one market per run; posts and comments from Arctic Shift and Hacker News; two tables; run and pick screens;
@@ -238,8 +241,9 @@ The stored shapes are zod schemas in `lib/idea-finding/types.ts`, parsed on read
   the new origin: one transaction creates the project (named by `lib/idea-name.ts::pickedProjectName` from the market
   and the rank, because a name is printed without a marker), writes both facts (confidence `MIN_FACT_CONFIDENCE`, 40),
   sets the mark and sets `pickedProjectId`. It locks the candidate, so picking again, also at the same moment, returns
-  that project with `created: false`, and the caller opens it without sending a first message. If that project was
-  deleted, a pick makes a new one.
+  that project, and `hasChat` says whether its first chat was held. With a chat the caller sends nothing: it opens the
+  project, or leaves the founder at the box when they wrote something of their own in it. Without one (the answer to the
+  first Start was lost) it sends the message as for a new project. If that project was deleted, a pick makes a new one.
 
 ## Keeping the new origin out of evidence (PR 1, before anything else)
 The origin is a two-value union written out in `lib/phases/types.ts::KnownFactSchema`, `context.ts::StoredFact`,
@@ -268,6 +272,8 @@ Then:
      founder's own message. The extractor also reads the assistant's reply, so an interviewer repeating the suggestion
      would otherwise launder it, as that fact or as another. The words must also share a telling word with the value:
      agreement at any length ("yes, that is exactly the problem") is found in the founder's turn, but it states nothing.
+     The idea-box text of a pick is not the founder's either (`founder-words.ts::typedPassages`, PR 6): its sentences are
+     taken out first, a changed one is refused whole, no quote reaches across one, and what the founder adds counts.
    - The stored value is those words, never the extractor's rewrite, which can claim more than was said.
    - A fact the founder has already stated is extended, never replaced (PR 3, `founder-words.ts::extendStatement`): a
      later sentence that shares one word would otherwise wipe it out. The quoted words are added after the stored value,
@@ -349,12 +355,16 @@ refused.
   server error. Hence the window fetch, the pauses, a state per community, and a thin label on a run that finishes on HN
   alone. The sidecar's comment and subreddit reads (PR 2) were written from the archive's README while it was still
   down, so they are not verified live. Check that it answers, and that both parse, before the paid run in PR 7.
-- **One long request:** if the page closes, the server still finishes and stores the run, and the form says to reload
-  before running again. If the app stops mid-run, the run and the record of its spend are lost.
+- **One long request:** if the page closes, the server still finishes and stores the run. A page loaded meanwhile says so
+  and shows the result when it is there, and one loaded after a failure says what failed and what it cost
+  (`last-start.ts`, in memory). What a page was told is replaced when a newer start has ended, told apart by the id the
+  server gives each start. Until the page's own run ends its other server actions would wait behind it, so "Delete this
+  run" is off meanwhile and says so. If the app stops mid-run, the run and the record of its spend are lost.
 - **Guests drown out operators** in HN "hotel" stories; `speaker` and the eligibility rule keep candidates on people who
   work in the market. A real but unrepresentative quote can still be cited, so cards show thread counts.
 - **Personal data:** public text, no author, ≤300 chars a quote and ≤500 a signal; Reddit's terms still govern it
-  (`apps/research/app/sources/reddit_gate.py`). v1 has no delete button: a run goes when its user does.
+  (`apps/research/app/sources/reddit_gate.py`). "Delete this run" deletes the ranking and the quotes, never a project
+  started from it or its mark.
 - **Rollback:** the flag hides the screens and the migrations only add; the origin value stays once used, hence an ADR.
 
 ## Done when
@@ -391,8 +401,8 @@ refused.
    runs with fake calls, failing at each step in turn; the action refuses while the flag is off.
 6. **Screens and pick** (`app/(chat)/idea-finding/`, `frontend-design` skill): the idea-box draft carries the candidate
    id, and `useStartIdeaTest` then calls `pickProblemCandidate` instead of `project.create`; the "where this came from"
-   panel; `app/privacy/page.tsx`. *Verify:* flag on locally, a hand-made run, desktop and phone screenshots looked at;
-   no paid run (pressing Start costs one ordinary chat turn).
+   panel on the project's facts screen; "Delete this run"; `app/privacy/page.tsx`. *Verify:* flag on locally, a hand-made
+   run, desktop and phone screenshots looked at; no paid run (pressing Start costs one ordinary chat turn).
 7. **STOP. This PR starts with a paid run and needs the owner's separate yes at that moment;** approving this spec is
    not that yes. Then the hotels run: set `RELEVANCE_MIN` and `THEME_MIN`, replace the estimate with the measured cost,
    turn the flag on. *Verify:* "Done when" 1, 3 and 5 for real.

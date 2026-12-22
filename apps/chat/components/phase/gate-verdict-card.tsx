@@ -6,6 +6,7 @@ import { useId, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { planRequestText } from "@/lib/clicked-messages";
 import { config } from "@/lib/config";
 import {
   buildDraftChatSubmission,
@@ -309,16 +310,6 @@ function StatusStripBar({
       ))}
     </span>
   );
-}
-
-/**
- * "Plan how to find out" asks the assistant for help; it asserts nothing, so it
- * is a fixed request (like a follow-up suggestion) and carries no
- * `targetCriterionId`: an "Answering: ..." label on it would claim the founder
- * had answered the criterion.
- */
-function planRequestText(title: string): string {
-  return `Help me plan how to get real evidence for "${title}": who to talk to, what to ask, and what result would count.`;
 }
 
 /**

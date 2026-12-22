@@ -90,9 +90,10 @@ const UNDERSCORES = /_/g;
 /**
  * A judge that credits a criterion on a SUGGESTED fact has credited something
  * nobody on this project said. That holds for a deleted suggestion too: the
- * assistant's words about it are still in the transcript the judge reads. The marker in its prompt tells it not to; this is
- * what makes that a rule instead of a request: `met` drops to `partial`. Any
- * other label is already short of met and stays as the judge gave it.
+ * assistant's words about it are still in the transcript the judge reads. The
+ * marker in its prompt tells it not to; this is what makes that a rule instead
+ * of a request: `met` drops to `partial`. Any other label is already short of
+ * met and stays as the judge gave it.
  *
  * The gap and the question are replaced WHATEVER THE LABEL. The judge has read
  * the suggestion, so its own question may be "Does night audit take hours?", and

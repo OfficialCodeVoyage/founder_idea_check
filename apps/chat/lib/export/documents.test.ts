@@ -9,6 +9,7 @@ import {
   LOW_CONFIDENCE_CEILING,
   LOW_CONFIDENCE_MARKER,
   labelFor,
+  SUGGESTED_MARKER,
 } from "./grounding";
 import {
   phaseFilePath,
@@ -340,6 +341,39 @@ describe(".planning/ — the state of the work", () => {
     const files = planningFiles(ctx);
     expect(files).toHaveLength(3 + PHASES.length);
     expect(new Set(files.map((f) => f.path)).size).toBe(files.length);
+  });
+});
+
+describe("a suggestion from market idea finding is never exported as established", () => {
+  const ctx = context({
+    facts: [
+      fact("target_user", "Urban dog walkers with 10+ clients", 92),
+      {
+        ...fact("problem_statement", "Night audit takes hours", 40),
+        origin: "idea-finding",
+      },
+    ],
+  });
+
+  it("counts it as an open question and gives it no confidence band", () => {
+    expect(ctx.readiness.factCount).toBe(1);
+    expect(ctx.notEstablishedKeys).toContain("problem_statement");
+    expect(ctx.lowConfidenceKeys).toEqual([]);
+    expect(renderOpenQuestions(ctx)).toContain(
+      "`problem_statement` — Problem statement (suggested by market idea finding, not stated by the founder)"
+    );
+  });
+
+  it("marks it in FACTS.md, the PRD and the agent contract", () => {
+    expect(renderFactsLedger(ctx)).toContain(
+      "| `problem_statement` | Problem statement | idea-finding | 40 |"
+    );
+    expect(renderPrd(ctx)).toContain(
+      `**Problem statement** — _not established_.\n\n_${SUGGESTED_MARKER} · fact \`problem_statement\`_\n\n> Night audit takes hours`
+    );
+    expect(renderClaudeMd(ctx)).toContain(
+      "- problem_statement: Night audit takes hours (confidence 40, suggested by market idea finding from public posts; not stated by the founder; not evidence)"
+    );
   });
 });
 

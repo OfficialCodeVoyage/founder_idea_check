@@ -172,7 +172,7 @@ export type ExportReadiness = {
   passedPhaseKeys: string[];
   /** Total phases defined in the workflow (8). */
   phaseCount: number;
-  /** How many distinct fact keys are stored. */
+  /** How many distinct fact keys are established. Suggestions are not counted. */
   factCount: number;
   /** Human-readable sentence naming the rule that produced `level`. */
   reason: string;

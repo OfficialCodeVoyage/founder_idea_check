@@ -4,6 +4,7 @@ import {
   groundFact,
   LOW_CONFIDENCE_CEILING,
   labelFor,
+  openQuestionLine,
   renderGrounded,
 } from "./grounding";
 import { bulletList, joinSections, singleLine } from "./markdown";
@@ -104,6 +105,13 @@ function renderRules(context: DocumentContext): string {
     "6. **When you learn something new, write it down** in `.planning/` and say",
     "   where the evidence came from. A fact with no evidence is a guess with",
     "   better formatting.",
+    ...(context.suggestedKeys.length > 0
+      ? [
+          "7. **A ledger line marked “suggested by market idea finding” is not a fact.**",
+          "   It came from public posts, the founder has not stated it, and it is not",
+          "   evidence. Treat it the same way you treat a missing fact.",
+        ]
+      : []),
     "",
     `Full reasoning, provenance and open questions: \`PRD.md\` and \`.planning/\`. This file was generated on ${context.generatedOn}.`,
   ].join("\n");
@@ -158,8 +166,8 @@ function renderGaps(context: DocumentContext): string {
   const asserted = context.founderAssertedKeys.map(
     (key) => `\`${key}\` — ${labelFor(key)}`
   );
-  const unknown = context.notEstablishedKeys.map(
-    (key) => `\`${key}\` — ${labelFor(key)}`
+  const unknown = context.notEstablishedKeys.map((key) =>
+    openQuestionLine(context, key)
   );
 
   return [
@@ -176,7 +184,12 @@ function renderGaps(context: DocumentContext): string {
     "",
     "Typed or corrected by the founder, not extracted, so the confidence number beside each is not a certainty. Treat as the founder's claim and re-evidence before building on it:",
     "",
-    bulletList(asserted, "_(none — every recorded fact was extracted)_"),
+    bulletList(
+      asserted,
+      context.suggestedKeys.length > 0
+        ? "_(none)_"
+        : "_(none — every recorded fact was extracted)_"
+    ),
     "",
     "## Never established",
     "",

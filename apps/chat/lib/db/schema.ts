@@ -17,6 +17,7 @@ import {
   varchar,
   vector,
 } from "drizzle-orm/pg-core";
+import { FACT_ORIGINS } from "../phases/types";
 import { encryptedJson, encryptedText } from "./encrypted-text";
 
 export type User = InferSelectModel<typeof user>;
@@ -644,7 +645,10 @@ export const projectFact = pgTable(
       onDelete: "set null",
     }),
     /**
-     * WHO ASSERTED THIS FACT: the extractor, or the founder.
+     * WHO ASSERTED THIS FACT: the extractor, or the founder. A third value,
+     * `idea-finding`, says that nobody has yet: market idea finding suggested it
+     * from public posts, and it never counts as established
+     * (lib/phases/types.ts::countsAsEstablished, ADR-0007).
      *
      * Every row was implicitly extractor-written until a founder could correct
      * one. The distinction is load-bearing, not bookkeeping. The gate reads
@@ -660,11 +664,11 @@ export const projectFact = pgTable(
      * relabel an extracted fact as founder-asserted. An overloaded null is not
      * a provenance record.
      */
-    origin: varchar("origin", { enum: ["extracted", "founder"] })
+    origin: varchar("origin", { enum: FACT_ORIGINS })
       .notNull()
       .default("extracted"),
     /**
-     * When the founder last corrected it. NULL for an extracted fact; the CHECK
+     * When the founder last corrected it. NULL for any other origin; the CHECK
      * below makes the two move together.
      */
     correctedAt: timestamp("correctedAt"),
@@ -735,6 +739,15 @@ export const projectFact = pgTable(
     origin_coherent_chk: check(
       "ProjectFact_origin_coherent",
       sql`(${t.origin} = 'founder') = (${t.correctedAt} IS NOT NULL)`
+    ),
+    /**
+     * The column is a varchar, so its `enum` above exists only in TypeScript. An
+     * origin no reader knows would have to be guessed about in the judge's
+     * prompt; this makes it unstorable instead. A new origin needs a migration.
+     */
+    origin_known_chk: check(
+      "ProjectFact_origin_known",
+      sql`${t.origin} IN (${sql.raw(FACT_ORIGINS.map((origin) => `'${origin}'`).join(", "))})`
     ),
   })
 );

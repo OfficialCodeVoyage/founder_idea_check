@@ -25,6 +25,20 @@ export const PROJECT_FACT_UPSERT_SET = {
   extractedAt: sql`excluded."extractedAt"`,
   updatedAt: sql`now()`,
 
+  // A SUGGESTION THAT IS WRITTEN OVER STOPS BEING ONE.
+  //
+  // `reconcileFacts` (lib/phases/extract.ts) lets an extraction replace an
+  // `idea-finding` fact only with the founder's own words, so by the time a row
+  // gets here the claim has been stated and extracted. Without this line the
+  // row would keep its old origin, and the gate would go on refusing the
+  // founder's own statement for ever. Every other origin is left as it is: this
+  // write does not decide provenance for a founder's fact.
+  //
+  // `correctedAt` needs no change with it: it is NULL for both values
+  // (ProjectFact_origin_coherent).
+  origin: sql`CASE WHEN "ProjectFact"."origin" = 'idea-finding'
+    THEN 'extracted' ELSE "ProjectFact"."origin" END`,
+
   // INVALIDATE THE VECTOR WHEN THE TEXT CHANGES.
   //
   // This upsert rewrites `value` in place on a (projectId, key)

@@ -5,6 +5,14 @@ import { correctFact, deleteFact } from "@/app/actions/correct-fact";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import type { FactOrigin } from "@/lib/phases/types";
+
+/** The badge beside the key. An extracted fact is the ordinary case: none. */
+const ORIGIN_BADGE: Record<FactOrigin, string | null> = {
+  extracted: null,
+  founder: "YOURS — not extracted",
+  "idea-finding": "SUGGESTED — not evidence",
+};
 
 /**
  * One fact, correctable and deletable.
@@ -20,6 +28,10 @@ import { Textarea } from "@/components/ui/textarea";
  * prompt the judge reads. That is the trade being offered: you can fix what the
  * extractor got wrong, and the fix travels as your assertion rather than as
  * something a customer said.
+ *
+ * A SUGGESTED fact (market idea finding) is neither. The row says that it does
+ * not count yet and names the two ways it can: said in the chat, or corrected
+ * here.
  */
 export function FactRow({
   projectId,
@@ -34,13 +46,15 @@ export function FactRow({
   value: string;
   confidence: number;
   phaseKey: string;
-  origin: "extracted" | "founder";
+  origin: FactOrigin;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const badge = ORIGIN_BADGE[origin];
+  const isSuggestion = origin === "idea-finding";
 
   const save = () => {
     setError(null);
@@ -76,9 +90,7 @@ export function FactRow({
     <li className="rounded-md border p-3">
       <div className="flex flex-wrap items-center gap-2">
         <code className="font-medium text-sm">{factKey}</code>
-        {origin === "founder" ? (
-          <Badge variant="outline">YOURS — not extracted</Badge>
-        ) : null}
+        {badge ? <Badge variant="outline">{badge}</Badge> : null}
         <span className="text-muted-foreground text-xs">
           confidence {confidence}
         </span>
@@ -96,14 +108,15 @@ export function FactRow({
             Saving marks this as your own assertion, not something read out of
             the transcript. The gate is told the difference. Its confidence
             stays at {confidence} —{" "}
-            {origin === "founder"
-              ? // A founder-origin row is either a correction, whose confidence
+            {origin === "extracted"
+              ? "that number is the extractor's certainty when it recorded the fact, and nothing may revise it upwards."
+              : // A founder-origin row is either a correction, whose confidence
                 // is the extractor's carried forward, or one entered by hand,
                 // whose confidence the system fixed at the ledger's floor. From
                 // the row alone the two are indistinguishable, so the sentence
-                // says the thing that is true of both rather than guessing.
-                "that number was set by the system, not by you, and nothing may revise it upwards."
-              : "that number is the extractor's certainty when it recorded the fact, and nothing may revise it upwards."}
+                // says the thing that is true of both rather than guessing. It
+                // is true of a suggestion too: the system fixed its number.
+                "that number was set by the system, not by you, and nothing may revise it upwards."}
           </p>
           <div className="flex gap-2">
             <Button disabled={isPending} onClick={save} size="sm">
@@ -126,6 +139,12 @@ export function FactRow({
       ) : (
         <p className="mt-1 text-sm">{value}</p>
       )}
+      {isSuggestion && !editing ? (
+        <p className="mt-1 text-muted-foreground text-xs">
+          Market idea finding suggested this from public posts. It does not
+          count until you say it in your own words, in the chat or with Correct.
+        </p>
+      ) : null}
 
       {error ? <p className="mt-2 text-destructive text-xs">{error}</p> : null}
 
@@ -147,9 +166,9 @@ export function FactRow({
                 to let a refusal arrive unexplained a turn later.
               */}
               <span className="text-muted-foreground">
-                Delete this? It also stops grounding your persona, simulation
-                and export — and can drop this phase below the fact count its
-                gate requires.
+                {isSuggestion
+                  ? "Delete this suggestion? It counts for nothing, so your gate, persona and simulation stay as they are."
+                  : "Delete this? It also stops grounding your persona, simulation and export — and can drop this phase below the fact count its gate requires."}
               </span>
               <button
                 className="text-destructive underline underline-offset-2"

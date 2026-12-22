@@ -60,7 +60,7 @@ the map.
 | `McpConnector`, `McpOAuthSession` | MCP connector settings | Inherited from ChatJS. Connectors are disabled in `chat.config.ts`; the tables remain. |
 | `ProjectPhase` | Current state of one phase of one project | One row per `(projectId, phaseKey)`, updated in place. |
 | `ProjectPhaseAttempt` | The gate's refusal ledger | Append-only, one row per gate run. See [ADR-0004](ADR/0004-gate-refusal-ledger.md). |
-| `ProjectFact` | The fact store | Unique on `(projectId, key)`. Carries provenance (`origin`) and an optional embedding. See [ADR-0003](ADR/0003-fact-provenance.md). |
+| `ProjectFact` | The fact store | Unique on `(projectId, key)`. Carries provenance (`origin`) and an optional embedding. See [ADR-0003](ADR/0003-fact-provenance.md) and [ADR-0007](ADR/0007-suggested-facts-are-not-evidence.md). |
 | `ProjectTask` | The founder's state for one unblocking task | `taskId` is deterministic, `phaseKey::criterionId::kind`, so re-running the gate reconciles with what the founder already ticked. `unknown` is deliberately not a storable state. |
 | `SimulationProfile` | The founder's stated demographics for one simulated person | One row is one agent (a "seat"), not one customer segment. |
 | `SimulationRun` | One persona-simulation run | `usable` has three states: true, false, and NULL for "not assessed". |
@@ -90,9 +90,14 @@ words quoted in a verdict outlive the message they quote, until the project is d
 
 Every fact used to be written by the extractor. Once a founder could correct or add one, "where did this claim come
 from" needed a column: the gate reads facts, and personas, simulations and the export are grounded in them, so an
-unmarked founder edit could be laundered into evidence. `origin` is `extracted` or `founder`; `correctedAt` is set
-exactly when `origin = 'founder'`. It is never inferred from `sourceMessageId IS NULL`, because that column is
-`ON DELETE SET NULL` and is already null for some extractor writes. See ADR-0003.
+unmarked founder edit could be laundered into evidence. `origin` is `extracted`, `founder` or `idea-finding`;
+`correctedAt` is set exactly when `origin = 'founder'`. It is never inferred from `sourceMessageId IS NULL`, because that
+column is `ON DELETE SET NULL` and is already null for some extractor writes. See ADR-0003.
+
+`idea-finding` marks a suggestion: market idea finding proposed the fact from public posts, and nobody on the project has
+said it. Such a row is stored but never counted as established. The extraction upsert
+(`lib/db/fact-upsert.ts::PROJECT_FACT_UPSERT_SET`) turns it into `extracted` when the founder's own words replace it, and
+leaves the other two origins as they are. Nothing writes the value yet. See ADR-0007.
 
 ### Embeddings
 
@@ -105,7 +110,7 @@ The width is a schema decision: changing it is a migration plus a full re-embed 
 
 ## CHECK constraints
 
-Fifteen CHECK constraints are declared in `schema.ts`. Each one makes a state that would mislead a reader
+Sixteen CHECK constraints are declared in `schema.ts`. Each one makes a state that would mislead a reader
 unstorable instead of merely discouraged.
 
 | Constraint | Table | Refuses |
@@ -114,7 +119,8 @@ unstorable instead of merely discouraged.
 | `Message_target_criterion_shape` | `Message` | A criterion target that is not a criterion-id-shaped string (`^[a-z0-9-]{1,64}$`, `lib/ai/types.ts::TARGET_CRITERION_ID_PATTERN`). Every write through `lib/message-conversion.ts::chatMessageToDbMessage` already stores such a value as NULL, so a spoofed target is dropped rather than failing the save; this stops any writer that skips that mapping from storing text the message bubble and the prompt would replay. The prompt reads the target from this column, never from the request. |
 | `ProjectFact_confidence_range` | `ProjectFact` | A confidence outside 0 to 100. |
 | `ProjectFact_embedding_labelled` | `ProjectFact` | An embedding without its model and width, or labels without an embedding. |
-| `ProjectFact_origin_coherent` | `ProjectFact` | A founder-asserted fact with no correction time, or an extracted fact that has one. |
+| `ProjectFact_origin_coherent` | `ProjectFact` | A founder-asserted fact with no correction time, or a fact of any other origin that has one. |
+| `ProjectFact_origin_known` | `ProjectFact` | An origin that is not in `lib/phases/types.ts::FACT_ORIGINS`. The column is a plain `varchar`, so a misspelt origin would otherwise be stored, and a reader would have to guess whether it is evidence. A new origin needs a migration that replaces this constraint. |
 | `SimulationProfile_age_range` | `SimulationProfile` | An age outside 13 to 120 (the range the simulator accepts). |
 | `SimulationProfile_text_present` | `SimulationProfile` | A blank handle, gender or country, or an MBTI that is blank rather than NULL. The empty string, not NULL, is the trap: it slips past `?? placeholder` downstream. |
 | `SimulationRun_assessment_coherent` | `SimulationRun` | `usable` NULL without a stated reason, or a reason beside a non-NULL `usable`. |
@@ -139,7 +145,7 @@ Rules that have each cost someone time:
 
 - **A migration that needs something drizzle-kit never emits is hand-written, and says so in its header.**
   `0046` creates the `vector` extension. `0048` backfills the ledger from existing phase rows. `0051` adds the seven
-  `Part` constraints. `0052`, `0053`, `0054` and `0055` are written to be re-runnable (`IF NOT EXISTS` on tables,
+  `Part` constraints. `0052` to `0056` are written to be re-runnable (`IF NOT EXISTS` on tables,
   columns and indexes, guarded `ADD CONSTRAINT` in `DO` blocks) so they also run on a database that `push` already
   changed.
 - **Split a rename-looking change into two migrations.** One diff that drops one table and creates a similar one
@@ -165,7 +171,7 @@ DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/replay bun run db:migr
 
 Use the pgvector image: plain `postgres` fails at migration `0046`. A value already in the environment wins over
 `.env.local`, so the throwaway `DATABASE_URL` is the one used. Then check the result against the schema: the
-number of CHECK constraints should match the number declared in `schema.ts` (15 today),
+number of CHECK constraints should match the number declared in `schema.ts` (16 today),
 
 ```sql
 SELECT count(*) FROM pg_constraint WHERE contype = 'c' AND connamespace = 'public'::regnamespace;

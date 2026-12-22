@@ -4,9 +4,15 @@ import {
   factEmbeddingText,
   similarityToScore,
 } from "../embeddings/text";
-import { renderFacts, renderTranscript, TRANSCRIPT_SEPARATOR } from "./gate";
+import {
+  criterionFactKey,
+  renderFacts,
+  renderTranscript,
+  TRANSCRIPT_SEPARATOR,
+} from "./gate";
 import type {
   ExitCriterion,
+  FactOrigin,
   KnownFact,
   PhaseDefinition,
   TranscriptTurn,
@@ -56,7 +62,7 @@ export type StoredFact = {
    * Who asserted it. Always supplied by the read path, so an absent value in a
    * KnownFact can only come from a hand-written literal, never from a row.
    */
-  origin?: "extracted" | "founder";
+  origin?: FactOrigin;
   /**
    * ProjectFact.embedding, when the row has one. Optional and nullable: a fact
    * whose embedding call failed is still a fact, and the keyword selector still
@@ -72,7 +78,8 @@ export function toKnownFact(fact: StoredFact): KnownFact {
     value: fact.value,
     confidence: fact.confidence,
     // Carried, not dropped: this is what lets the judge weigh a founder's own
-    // assertion differently from something read out of the transcript.
+    // assertion differently from something read out of the transcript, and tells
+    // it that a suggestion is no evidence at all.
     origin: fact.origin,
   };
 }
@@ -229,17 +236,6 @@ export interface AsyncFactSelector {
 // ─────────────────────────────────────────────────────────────────────────────
 // Query construction: what "relevant" means for this phase, this turn.
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** The fact key (if any) a criterion names by hand. */
-export function criterionFactKey(criterion: ExitCriterion): string | null {
-  if (criterion.type === "artifact-exists") {
-    return criterion.factKey;
-  }
-  if (criterion.type === "metric-threshold") {
-    return criterion.metric;
-  }
-  return null;
-}
 
 function criterionText(criterion: ExitCriterion): string {
   const key = criterionFactKey(criterion);

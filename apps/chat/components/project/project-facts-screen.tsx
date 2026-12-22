@@ -6,6 +6,7 @@ import { getProjectFacts, getProjectPhases } from "@/lib/db/phase-queries";
 import { getProjectById } from "@/lib/db/queries";
 import { resolveCurrentPhase } from "@/lib/phases/advance";
 import { PHASES } from "@/lib/phases/definitions";
+import { countsAsEstablished } from "@/lib/phases/types";
 import { getRequestSession } from "@/lib/request-session";
 
 /**
@@ -77,6 +78,9 @@ async function ProjectFactsContent({
     getProjectPhases({ projectId }),
   ]);
   const founderCount = facts.filter((fact) => fact.origin === "founder").length;
+  const suggestedCount = facts.filter(
+    (fact) => !countsAsEstablished(fact)
+  ).length;
 
   /**
    * The entry form offers the CURRENT phase's vocabulary, minus what is already
@@ -107,6 +111,11 @@ async function ProjectFactsContent({
           // entered outright, and the count covers both.
           <span className="text-muted-foreground text-xs">
             {founderCount} marked as yours
+          </span>
+        ) : null}
+        {suggestedCount > 0 ? (
+          <span className="text-muted-foreground text-xs">
+            {suggestedCount} suggested, not counted by the gate
           </span>
         ) : null}
       </div>

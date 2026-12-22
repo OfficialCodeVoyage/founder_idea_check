@@ -1,7 +1,12 @@
 import type { StoredFact } from "@/lib/phases/context";
 import { PHASES } from "@/lib/phases/definitions";
 import { MIN_FACT_CONFIDENCE } from "@/lib/phases/extract";
-import { GateVerdictSchema, PHASE_COUNT } from "@/lib/phases/types";
+import {
+  countsAsEstablished,
+  type FactOrigin,
+  GateVerdictSchema,
+  PHASE_COUNT,
+} from "@/lib/phases/types";
 import { blockquote, singleLine } from "./markdown";
 import type {
   ExportGateDecision,
@@ -63,7 +68,7 @@ export function confidenceBand(confidence: number): ConfidenceBand {
 }
 
 /**
- * Who asserted a fact: `ProjectFact.origin`.
+ * PURE. Who asserted a fact: `ProjectFact.origin`.
  *
  * WHAT `confidence` MEANS DEPENDS ON THIS, which is the whole reason the export
  * carries it:
@@ -76,14 +81,15 @@ export function confidenceBand(confidence: number): ConfidenceBand {
  *     the extractor gave the wording the founder replaced
  *     (lib/db/phase-queries.ts::correctProjectFact). Neither number says how
  *     sure anyone is of the value now stored.
+ *   • `idea-finding` — nobody asserted it. Market idea finding suggested it, and
+ *     its number is a fixed one the system set. It is not established, so it
+ *     gets its own arm of `Grounded` and no band at all.
  *
  * Absent on a `StoredFact` means `extracted`, exactly as `KnownFactSchema`
  * defines it: the read path always supplies the column, so absence can only
- * come from a hand-written literal that predates it.
+ * come from a hand-written literal that predates it. This function is the one
+ * place in the export where that is decided.
  */
-export type FactOrigin = NonNullable<StoredFact["origin"]>;
-
-/** PURE. The one place "absent means extracted" is decided. */
 export function originOf(fact: Pick<StoredFact, "origin">): FactOrigin {
   return fact.origin ?? "extracted";
 }
@@ -110,10 +116,16 @@ export type Grounded =
        * facts without knowing about them.
        */
       band: ConfidenceBand | null;
-      origin: FactOrigin;
+      origin: Exclude<FactOrigin, "idea-finding">;
       /** Phase that wrote the fact. Provenance the founder can audit. */
       phaseKey: string;
     }
+  /**
+   * Stored, but only as a suggestion from market idea finding. Its own arm, not
+   * `established` with a flag: every consumer that asks for an established value
+   * then leaves it out without having to know it exists.
+   */
+  | { status: "suggested"; key: string; value: string }
   | { status: "not-established"; key: string };
 
 /**
@@ -203,6 +215,9 @@ export function groundFact(index: FactIndex, key: string): Grounded {
     return { status: "not-established", key };
   }
   const origin = originOf(fact);
+  if (origin === "idea-finding") {
+    return { status: "suggested", key, value: fact.value };
+  }
   return {
     status: "established",
     key,
@@ -223,6 +238,16 @@ export const LOW_CONFIDENCE_MARKER = "⚠ LOW CONFIDENCE";
  * that strips symbols, and a coding agent has to be able to search for it.
  */
 export const FOUNDER_ASSERTED_MARKER = "FOUNDER-ASSERTED";
+
+/**
+ * The marker on any fact market idea finding suggested, in every document. Plain
+ * and searchable for the same reason as `FOUNDER_ASSERTED_MARKER`.
+ */
+export const SUGGESTED_MARKER = "SUGGESTED, NOT EVIDENCE";
+
+/** What that marker means, shared by every document that explains it. */
+export const SUGGESTED_MEANING =
+  "Market idea finding suggested this from public posts. The founder has not stated it, and it is not evidence";
 
 /**
  * Why a founder fact's confidence figure is not a certainty, as one clause
@@ -247,6 +272,21 @@ export function renderGrounded(grounded: Grounded, label: string): string {
       `**${label}** — _not established_.`,
       "",
       `No \`${grounded.key}\` fact was recorded, so this document makes no claim about it. Answer it in the workflow and re-export.`,
+    ].join("\n");
+  }
+
+  // No confidence figure: the stored number is the system's and says nothing
+  // about the value. The value is still shown, so the founder can see what is
+  // waiting to be said in their own words.
+  if (grounded.status === "suggested") {
+    return [
+      `**${label}** — _not established_.`,
+      "",
+      `_${SUGGESTED_MARKER} · fact \`${grounded.key}\`_`,
+      "",
+      blockquote(grounded.value),
+      "",
+      `${SUGGESTED_MEANING}, so this document makes no claim about it. Answer it in the workflow and re-export.`,
     ].join("\n");
   }
 
@@ -484,12 +524,16 @@ export function phaseStatusLabel(
  * decision alone is not enough: a PASS verdict that was never committed by
  * activateProjectPhase is a verdict, not a transition, and treating it as one
  * would let the export claim a phase was cleared when the runtime never agreed.
+ *
+ * A suggestion from market idea finding is not counted, so a project holding
+ * nothing else is refused exactly as an empty one is.
  */
 export function decideExportReadiness(input: {
   facts: readonly StoredFact[];
   phases: readonly ExportPhaseState[];
 }): ExportReadiness {
-  const factCount = buildFactIndex(input.facts).size;
+  const index = buildFactIndex(input.facts);
+  const factCount = [...index.values()].filter(countsAsEstablished).length;
   const passedPhaseKeys = PHASES.filter(
     (phase) => phaseStateFor(input.phases, phase.key).status === "passed"
   ).map((phase) => phase.key);
@@ -501,7 +545,9 @@ export function decideExportReadiness(input: {
       phaseCount: PHASE_COUNT,
       factCount,
       reason:
-        "Nothing has been established about this project yet (0 stored facts), so there is nothing to hand off.",
+        index.size === 0
+          ? "Nothing has been established about this project yet (0 stored facts), so there is nothing to hand off."
+          : "Nothing has been established about this project yet: what is stored was suggested by market idea finding, and the founder has not stated any of it in their own words, so there is nothing to hand off.",
     };
   }
 
@@ -545,8 +591,17 @@ export type DocumentContext = {
   sections: readonly ExportSection[];
   /** `YYYY-MM-DD`, UTC. Pre-formatted so no renderer touches a Date. */
   generatedOn: string;
-  /** Workflow fact keys with no established value, in phase order. */
+  /**
+   * Workflow fact keys with no established value, in phase order. A key that
+   * holds only a suggestion is one of them: the question is still open.
+   */
   notEstablishedKeys: readonly string[];
+  /**
+   * Stored keys that hold only a suggestion from market idea finding: workflow
+   * keys in phase order, then any unrecognised keys, sorted. Empty for a project
+   * that did not start there, and then no document mentions suggestions.
+   */
+  suggestedKeys: readonly string[];
   /**
    * Established EXTRACTED keys below LOW_CONFIDENCE_CEILING, in phase order.
    * Never holds a founder-origin key: see `Grounded.band`.
@@ -592,10 +647,14 @@ export function buildDocumentContext(input: {
   const notEstablishedKeys: string[] = [];
   const lowConfidenceKeys: string[] = [];
   const founderAssertedKeys: string[] = [];
+  const suggestedKeys: string[] = [];
   for (const key of workflowKeys) {
     const grounded = groundFact(index, key);
-    if (grounded.status === "not-established") {
+    if (grounded.status !== "established") {
       notEstablishedKeys.push(key);
+      if (grounded.status === "suggested") {
+        suggestedKeys.push(key);
+      }
       continue;
     }
     if (grounded.origin === "founder") {
@@ -620,6 +679,9 @@ export function buildDocumentContext(input: {
     if (grounded.status === "established" && grounded.origin === "founder") {
       founderAssertedKeys.push(key);
     }
+    if (grounded.status === "suggested") {
+      suggestedKeys.push(key);
+    }
   }
 
   return {
@@ -636,6 +698,18 @@ export function buildDocumentContext(input: {
     notEstablishedKeys,
     lowConfidenceKeys,
     founderAssertedKeys,
+    suggestedKeys,
     unrecognizedKeys,
   };
+}
+
+/** PURE. One line of a "never answered" list: the key, its label, and any suggestion. */
+export function openQuestionLine(
+  context: DocumentContext,
+  key: string
+): string {
+  const suggested = context.suggestedKeys.includes(key)
+    ? " (suggested by market idea finding, not stated by the founder)"
+    : "";
+  return `\`${key}\` — ${labelFor(key)}${suggested}`;
 }

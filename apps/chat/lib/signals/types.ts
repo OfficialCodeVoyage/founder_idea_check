@@ -35,6 +35,13 @@ export type DemandSignal = {
   engagement: number;
   /** 0-1 lexical relevance to the query, computed by the sidecar. */
   relevance: number;
+  /**
+   * The conversation the item belongs to (Reddit `link_id`, HN `story_id`), so
+   * two comments under one post count as one thread. The sidecar sends it only
+   * for the reads that ask for comments or name their threads
+   * (`apps/research/README.md`, "`options`"); a comment's url does not say.
+   */
+  threadId?: string;
 };
 
 export type SignalQuery = {
@@ -95,6 +102,11 @@ export type SignalFailure = {
   sourceId: SignalSourceId;
   /** Written for a human operator, and it must name the actual cause. */
   detail: string;
+  /**
+   * How long the sidecar is leaving this source alone. Sent only by the
+   * keyword-free reads, and only while such a pause is running.
+   */
+  retryAfterSeconds?: number;
 };
 
 /**

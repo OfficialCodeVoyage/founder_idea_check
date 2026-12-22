@@ -12,7 +12,8 @@ import importlib
 import pytest
 from fastapi.testclient import TestClient
 
-from app.errors import SourceBlocked
+from app.errors import SourceBlocked, SourceRateLimited, SourceTimeout, SourceUnavailable
+from app.sources import arctic_shift, hackernews
 
 
 @pytest.fixture
@@ -476,3 +477,477 @@ class TestSimulationRequestCaps:
         )
         assert response.status_code == 422
         assert "persona 1" in response.text
+
+
+# ── THE MARKET READS: comments, a community's newest items, /v1/communities. ─
+
+
+@pytest.fixture
+def market(monkeypatch):
+    """Self-host with both sources of the market reads on; no wait, no pause."""
+    monkeypatch.setenv("RESEARCH_HOSTED", "false")
+    monkeypatch.setenv("RESEARCH_ENABLED_SOURCES", "hackernews,arctic-shift")
+    monkeypatch.delenv("RESEARCH_SIDECAR_TOKEN", raising=False)
+    monkeypatch.delenv("RESEARCH_SIDECAR_ALLOW_UNAUTHENTICATED", raising=False)
+    monkeypatch.setattr(arctic_shift.ARCTIC_SHIFT_COOLDOWN, "until", 0.0)
+    monkeypatch.setattr(arctic_shift.ARCTIC_SHIFT_LIMITER, "acquire", lambda max_wait=None: True)
+    main = importlib.reload(importlib.import_module("app.main"))
+    return local_client(main), main
+
+
+def _upstream(monkeypatch, module, answer) -> list[str]:
+    """Replace one adapter's `get_json`; returns the urls it was asked for."""
+    asked: list[str] = []
+
+    def fake_get_json(url, timeout=None):
+        asked.append(url)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(module, "get_json", fake_get_json)
+    return asked
+
+
+def _market_body(options: dict, limit: int = 100) -> dict:
+    return {
+        "query": "hotels",
+        "limit": limit,
+        "date_from": "2025-12-21",
+        "date_to": "2026-12-21",
+        "options": options,
+    }
+
+
+def _reddit_comment(comment_id: str, text: str, link_id: str = "t3_abc") -> dict:
+    return {
+        "id": comment_id,
+        "body": text,
+        "score": 1,
+        "created_utc": 1787245003,
+        "subreddit": "hotels",
+        "link_id": link_id,
+        "author": "a_reddit_username",
+    }
+
+
+def _hn_comment(comment_id: str, text: str, author: str = "an_hn_username", story: int = 5) -> dict:
+    return {
+        "objectID": comment_id,
+        "story_id": story,
+        "story_title": "What a very long story title about something quite different looks like",
+        "points": None,
+        "comment_text": text,
+        "author": author,
+        "created_at": "2026-11-02T10:00:00Z",
+    }
+
+
+_REDDIT_READ = {"subreddits": ["hotels"], "kind": "comments", "recent": True}
+
+#: (source, module, options, upstream answer): one of each new read.
+_NEW_READS = [
+    ("arctic-shift", arctic_shift, _REDDIT_READ, {"data": [_reddit_comment("c1", "Audit.")]}),
+    (
+        "arctic-shift",
+        arctic_shift,
+        {**_REDDIT_READ, "kind": "posts"},
+        {"data": [{"id": "p1", "title": "Audit", "subreddit": "hotels"}]},
+    ),
+    ("hackernews", hackernews, {"tags": "comment"}, {"hits": [_hn_comment("9", "Audit.")]}),
+    (
+        "hackernews",
+        hackernews,
+        {"tags": "story"},
+        {"hits": [{"objectID": "5", "title": "Hotels", "points": 9}]},
+    ),
+]
+_NEW_READ_IDS = ["reddit-comments", "reddit-posts", "hn-comments", "hn-stories"]
+
+
+class TestMarketReadsOnTheWire:
+    @pytest.mark.parametrize(("source", "module", "options", "answer"), _NEW_READS, ids=_NEW_READ_IDS)
+    def test_the_gate_refuses_a_new_read_before_anything_is_asked(
+        self, client, monkeypatch, source, module, options, answer
+    ):
+        monkeypatch.setenv("RESEARCH_ENABLED_SOURCES", "web-keyless")
+        main = importlib.reload(importlib.import_module("app.main"))
+        asked = _upstream(monkeypatch, module, answer)
+        payload = local_client(main).post(f"/v1/signals/{source}", json=_market_body(options)).json()
+        assert (payload["ok"], payload["kind"]) == (False, "disabled")
+        assert asked == []
+
+    @pytest.mark.parametrize(("source", "module", "options", "answer"), _NEW_READS, ids=_NEW_READ_IDS)
+    def test_a_new_read_is_grounded_like_any_other(
+        self, market, monkeypatch, source, module, options, answer
+    ):
+        http, main = market
+        _upstream(monkeypatch, module, answer)
+        real = main.grounding.ground_candidates
+        seen: list[tuple[list, set]] = []
+
+        def spy(candidates, fetched_urls):
+            seen.append((candidates, fetched_urls))
+            return real(candidates, fetched_urls)
+
+        monkeypatch.setattr(main.grounding, "ground_candidates", spy)
+        signals = http.post(f"/v1/signals/{source}", json=_market_body(options)).json()["signals"]
+        [(candidates, fetched)] = seen
+        assert [signal["url"] for signal in signals] == [c.url for c in candidates]
+        assert {signal["url"] for signal in signals} <= fetched
+        assert all(signal["url"].startswith("https://") for signal in signals)
+
+        # And what grounding rejects does not leave.
+        monkeypatch.setattr(main.grounding, "ground_candidates", lambda c, _f: real(c, set()))
+        refused = http.post(f"/v1/signals/{source}", json=_market_body(options)).json()
+        assert refused["signals"] == []
+
+    @pytest.mark.parametrize(("source", "module", "options", "answer"), _NEW_READS, ids=_NEW_READ_IDS)
+    def test_a_new_read_names_the_thread_and_never_the_author(
+        self, market, monkeypatch, source, module, options, answer
+    ):
+        http, _ = market
+        _upstream(monkeypatch, module, answer)
+        response = http.post(f"/v1/signals/{source}", json=_market_body(options))
+        [signal] = response.json()["signals"]
+        assert sorted(signal) == [
+            "engagement",
+            "id",
+            "published_at",
+            "relevance",
+            "snippet",
+            "thread_id",
+            "title",
+            "url",
+        ]
+        if source == "hackernews":
+            assert signal["thread_id"] == "5"
+        else:
+            assert signal["thread_id"] == ("t3_abc" if options["kind"] == "comments" else "t3_p1")
+        assert "username" not in response.text
+
+    @pytest.mark.parametrize(
+        ("source", "module", "options"),
+        [
+            ("hackernews", hackernews, {}),
+            ("arctic-shift", arctic_shift, {"subreddits": ["hotels"]}),
+        ],
+        ids=["hn-search", "reddit-search"],
+    )
+    def test_a_request_without_the_new_options_carries_no_thread_id(
+        self, market, monkeypatch, source, module, options
+    ):
+        http, _ = market
+        answer = (
+            {"hits": [{"objectID": "5", "title": "Hotels", "points": 9}]}
+            if source == "hackernews"
+            else {"data": [{"id": "p1", "title": "Hotels", "subreddit": "hotels"}]}
+        )
+        _upstream(monkeypatch, module, answer)
+        [signal] = http.post(f"/v1/signals/{source}", json=_market_body(options)).json()["signals"]
+        assert "thread_id" not in signal
+
+    @pytest.mark.parametrize(
+        ("source", "module", "options"),
+        [
+            ("hackernews", hackernews, {"tags": "comments"}),
+            ("arctic-shift", arctic_shift, {**_REDDIT_READ, "kind": "replies"}),
+        ],
+        ids=["tags", "kind"],
+    )
+    def test_a_wrong_option_is_a_named_refusal_not_a_result(
+        self, market, monkeypatch, source, module, options
+    ):
+        http, _ = market
+        asked = _upstream(monkeypatch, module, AssertionError("must not be asked"))
+        response = http.post(f"/v1/signals/{source}", json=_market_body(options))
+        assert response.status_code == 200
+        payload = response.json()
+        assert (payload["ok"], payload["kind"]) == (False, "schema-drift")
+        assert "must be" in payload["detail"]
+        assert "signals" not in payload
+        assert asked == []
+
+    def test_short_comments_under_one_title_are_not_merged_as_near_duplicates(
+        self, market, monkeypatch
+    ):
+        # Title and container are the same for every comment here; compared whole,
+        # two one-line comments are near-duplicates and one person's would vanish.
+        http, main = market
+        texts = ["Night audit is a nightmare here.", "Night audit is a disaster here."]
+        rows = [_reddit_comment(f"c{i}", text) for i, text in enumerate(texts)]
+        rows.append(_reddit_comment("c9", texts[0], link_id="t3_other"))  # a real repeat
+        items = arctic_shift.parse_comments({"data": rows}, hackernews.PreparedQuery("hotels"), "u")
+        assert len(main.dedupe.dedupe_items(items)) < len(main._dedupe(items))
+        _upstream(monkeypatch, arctic_shift, {"data": rows})
+        signals = http.post("/v1/signals/arctic-shift", json=_market_body(_REDDIT_READ)).json()
+        assert sorted(signal["snippet"] for signal in signals["signals"]) == sorted(texts)
+
+        hits = [_hn_comment(str(i), text, author=f"user{i}") for i, text in enumerate(texts)]
+        _upstream(monkeypatch, hackernews, {"hits": hits})
+        payload = http.post("/v1/signals/hackernews", json=_market_body({"tags": "comment"})).json()
+        assert len(payload["signals"]) == 2
+
+    def test_the_per_author_cap_still_holds_for_comments(self, market, monkeypatch):
+        http, _ = market
+        texts = [
+            "The night audit takes hours.",
+            "Housekeeping boards are still on paper.",
+            "Group bookings get retyped by hand.",
+            "Rate changes never reach the channel manager.",
+            "Deposits are chased over the phone.",
+        ]
+        hits = [_hn_comment(str(i), text) for i, text in enumerate(texts)]
+        _upstream(monkeypatch, hackernews, {"hits": hits})
+        payload = http.post("/v1/signals/hackernews", json=_market_body({"tags": "comment"})).json()
+        assert len(payload["signals"]) == 3
+
+
+class TestCommunitiesRoute:
+    def test_answers_every_name(self, market, monkeypatch):
+        http, _ = market
+        _upstream(
+            monkeypatch,
+            arctic_shift,
+            {"data": [{"display_name": "hotels", "subscribers": 34771, "over18": False}]},
+        )
+        response = http.post("/v1/communities", json={"names": ["hotels", "u_somebody"]})
+        assert response.status_code == 200
+        assert response.json() == {
+            "ok": True,
+            "source_id": "arctic-shift",
+            "communities": [
+                {
+                    "name": "hotels",
+                    "status": "kept",
+                    "reason": None,
+                    "subreddit": "hotels",
+                    "subscribers": 34771,
+                },
+                {
+                    "name": "u_somebody",
+                    "status": "dropped",
+                    "reason": "it is not a subreddit name",
+                    "subreddit": None,
+                    "subscribers": None,
+                },
+            ],
+        }
+
+    def test_an_archive_that_is_down_leaves_names_unanswered_never_dropped(
+        self, market, monkeypatch
+    ):
+        http, _ = market
+        _upstream(monkeypatch, arctic_shift, SourceUnavailable("HTTP 500 from the archive"))
+        payload = http.post("/v1/communities", json={"names": ["hotels", "travel"]}).json()
+        assert payload["ok"] is True
+        assert [entry["status"] for entry in payload["communities"]] == ["unanswered"] * 2
+        assert all(entry["reason"] for entry in payload["communities"])
+
+    def test_the_gate_refuses_it_as_it_refuses_the_lane(self, client, monkeypatch):
+        http, _ = client  # hosted, default sources: arctic-shift is not enabled
+        asked = _upstream(monkeypatch, arctic_shift, AssertionError("must not be asked"))
+        response = http.post("/v1/communities", json={"names": ["hotels"]})
+        assert response.status_code == 200
+        payload = response.json()
+        assert (payload["ok"], payload["kind"]) == (False, "disabled")
+        assert payload["source_id"] == "arctic-shift"
+        assert "communities" not in payload
+        assert asked == []
+
+    @pytest.mark.parametrize(
+        "request_body",
+        [{}, {"names": []}, {"names": "hotels"}, {"names": [1]}, {"names": ["hotels"] * 11}],
+        ids=["no-names", "empty", "not-a-list", "not-text", "eleven"],
+    )
+    def test_a_malformed_request_is_refused(self, market, monkeypatch, request_body):
+        http, _ = market
+        asked = _upstream(monkeypatch, arctic_shift, AssertionError("must not be asked"))
+        response = http.post("/v1/communities", json=request_body)
+        assert response.status_code == 422
+        assert "names" in response.text
+        assert asked == []
+
+    def test_it_requires_a_caller_like_the_other_spending_routes(self, market, monkeypatch):
+        _, main = market
+        asked = _upstream(monkeypatch, arctic_shift, AssertionError("must not be asked"))
+        remote = TestClient(main.app, client=("203.0.113.7", 40000))
+        assert remote.post("/v1/communities", json={"names": ["hotels"]}).status_code == 403
+        rebound = TestClient(
+            main.app, base_url="http://evil.example:8099", client=("127.0.0.1", 40000)
+        )
+        assert rebound.post("/v1/communities", json={"names": ["hotels"]}).status_code == 403
+        monkeypatch.setenv("RESEARCH_SIDECAR_TOKEN", "s3cret-sidecar-token")
+        with_token = importlib.reload(importlib.import_module("app.main"))
+        response = local_client(with_token).post("/v1/communities", json={"names": ["hotels"]})
+        assert response.status_code == 401
+        assert asked == []
+
+
+# ── WHOSE WORDS ARE MERGED AS NEAR-DUPLICATES. ───────────────────────────────
+
+#: Alike enough to be merged by similarity alone, and not the same words.
+_THREE_HOURS = "The night audit takes three hours every single shift."
+_TWO_HOURS = "The night audit takes two hours every single shift."
+
+
+def _reddit_post(post_id: str, title: str, text: str) -> dict:
+    return {"id": post_id, "title": title, "selftext": text, "subreddit": "hotels"}
+
+
+def _hn_story(story_id: str, title: str, author: str) -> dict:
+    return {"objectID": story_id, "title": title, "points": 9, "author": author}
+
+
+def _snippets(http, monkeypatch, source: str, options: dict, rows: list) -> list[str]:
+    module = arctic_shift if source == "arctic-shift" else hackernews
+    _upstream(monkeypatch, module, {"data" if source == "arctic-shift" else "hits": rows})
+    body = {**_market_body(options), "query": "night audit"}
+    return sorted(s["snippet"] for s in http.post(f"/v1/signals/{source}", json=body).json()["signals"])
+
+
+_APART = [
+    (
+        "arctic-shift",
+        _REDDIT_READ,
+        [_reddit_comment("a", _THREE_HOURS, "t3_one"), _reddit_comment("b", _TWO_HOURS, "t3_two")],
+    ),
+    (
+        "hackernews",
+        {"tags": "comment"},
+        [_hn_comment("1", _THREE_HOURS, "ann"), _hn_comment("2", _TWO_HOURS, "bob")],
+    ),
+    (
+        "hackernews",
+        {"tags": "comment"},
+        [_hn_comment("1", _THREE_HOURS, "ann", 5), _hn_comment("2", _TWO_HOURS, "ann", 6)],
+    ),
+    (
+        "arctic-shift",
+        {**_REDDIT_READ, "kind": "posts"},
+        [
+            _reddit_post("p1", "Night audit", _THREE_HOURS),
+            _reddit_post("p2", "Night audit", _TWO_HOURS),
+        ],
+    ),
+    (
+        "hackernews",
+        {"tags": "story"},
+        [_hn_story("1", _THREE_HOURS, "ann"), _hn_story("2", _TWO_HOURS, "bob")],
+    ),
+]
+_APART_IDS = ["reddit-two-threads", "hn-two-people", "hn-two-threads", "reddit-posts", "hn-stories"]
+
+
+class TestWhoseWordsAreMerged:
+    @pytest.mark.parametrize(("source", "options", "rows"), _APART, ids=_APART_IDS)
+    def test_alike_is_not_enough_across_threads_or_people(
+        self, market, monkeypatch, source, options, rows
+    ):
+        http, _ = market
+        assert len(_snippets(http, monkeypatch, source, options, rows)) == 2
+
+    def test_the_same_words_are_still_one_item_wherever_they_were_said(self, market, monkeypatch):
+        http, _ = market
+        repeats = [
+            _reddit_comment("a", _THREE_HOURS, "t3_one"),
+            _reddit_comment("b", _THREE_HOURS.upper(), "t3_two"),
+        ]
+        assert _snippets(http, monkeypatch, "arctic-shift", _REDDIT_READ, repeats) == [_THREE_HOURS]
+
+    @pytest.mark.parametrize(
+        ("source", "options", "rows"),
+        [
+            (  # one thread, authors never received
+                "arctic-shift",
+                _REDDIT_READ,
+                [_reddit_comment("a", _THREE_HOURS), _reddit_comment("b", _TWO_HOURS)],
+            ),
+            (  # one thread, one person
+                "hackernews",
+                {"tags": "comment"},
+                [_hn_comment("1", _THREE_HOURS, "ann"), _hn_comment("2", _TWO_HOURS, "ann")],
+            ),
+            (  # a read that names no thread is compared as before
+                "arctic-shift",
+                {"subreddits": ["hotels"]},
+                [
+                    _reddit_post("p1", "Night audit", _THREE_HOURS),
+                    _reddit_post("p2", "Night audit", _TWO_HOURS),
+                ],
+            ),
+        ],
+        ids=["same-thread-reddit", "same-thread-same-person", "no-thread-id"],
+    )
+    def test_alike_is_still_enough_otherwise(self, market, monkeypatch, source, options, rows):
+        http, _ = market
+        assert len(_snippets(http, monkeypatch, source, options, rows)) == 1
+
+
+# ── HOW LONG A PAUSED LANE IS PAUSED: `retry_after_seconds`. ─────────────────
+
+
+def _rate_limited(seconds: float) -> SourceRateLimited:
+    error = SourceRateLimited("HTTP 429")
+    error.status, error.retry_after = 429, seconds
+    return error
+
+
+class TestCommunitiesPause:
+    @pytest.mark.parametrize(
+        ("answer", "seconds"),
+        [(_rate_limited(45.0), 45), (SourceTimeout("hung"), 20)],
+        ids=["429", "timeout"],
+    )
+    def test_a_check_cut_short_by_a_pause_says_how_long_it_lasts(
+        self, market, monkeypatch, answer, seconds
+    ):
+        http, _ = market
+        asked = _upstream(monkeypatch, arctic_shift, answer)
+        body = {"names": ["hotels", "travel"]}
+        first = http.post("/v1/communities", json=body).json()
+        assert (first["ok"], first["retry_after_seconds"]) == (True, seconds)
+        # The next check is stopped by the pause already running, and asks nothing.
+        second = http.post("/v1/communities", json=body).json()
+        assert 0 < second["retry_after_seconds"] <= seconds
+        assert len(asked) == 1
+
+
+class TestRetryAfterSeconds:
+    @staticmethod
+    def _post(http, options):
+        return http.post("/v1/signals/arctic-shift", json=_market_body(options)).json()
+
+    @pytest.mark.parametrize(
+        ("answer", "seconds"),
+        [(_rate_limited(45.0), 45), (_rate_limited(900.0), 60), (SourceTimeout("hung"), 20)],
+        ids=["429", "429-capped", "timeout"],
+    )
+    def test_says_how_long_the_lane_stays_paused(self, market, monkeypatch, answer, seconds):
+        http, _ = market
+        asked = _upstream(monkeypatch, arctic_shift, answer)
+        first = self._post(http, _REDDIT_READ)
+        assert (first["ok"], first["retry_after_seconds"]) == (False, seconds)
+        # The next read is refused without asking, and says what is left of it.
+        second = self._post(http, _REDDIT_READ)
+        assert 0 < second["retry_after_seconds"] <= seconds
+        assert len(asked) == 1
+
+    def test_is_absent_from_a_failure_with_no_pause(self, market, monkeypatch):
+        http, _ = market
+        _upstream(monkeypatch, arctic_shift, SourceUnavailable("HTTP 500"))
+        payload = self._post(http, _REDDIT_READ)
+        assert payload["ok"] is False
+        assert "retry_after_seconds" not in payload
+
+    def test_is_absent_from_a_keyword_search_and_a_refusal_even_while_paused(
+        self, market, monkeypatch
+    ):
+        http, _ = market
+        _upstream(monkeypatch, arctic_shift, _rate_limited(45.0))
+        assert self._post(http, _REDDIT_READ)["retry_after_seconds"] == 45
+        search = self._post(http, {"subreddits": ["hotels"]})
+        refused = self._post(http, {**_REDDIT_READ, "kind": "replies"})
+        assert search["ok"] is False and refused["ok"] is False
+        assert "retry_after_seconds" not in search
+        assert "retry_after_seconds" not in refused

@@ -53,7 +53,11 @@ export const IDEA_FINDING_SOURCES: readonly ProviderDescriptor[] = [
 
 const MAX_COMMUNITIES = 6;
 const SIGNALS_PER_COMMUNITY_READ = 100;
-const HITS_PER_HACKERNEWS_SEARCH = 25;
+/**
+ * With 25, 80 posts on DevOps were close enough to read; with 100, 236. A post that
+ * is not costs its embedding only: 850 of them, 0.15 cents.
+ */
+const HITS_PER_HACKERNEWS_SEARCH = 100;
 /** The archive read cuts to the same year (`arctic_shift.py::_RECENT_DAYS`). */
 const LOOKBACK_DAYS = 365;
 const DAY_MS = 86_400_000;

@@ -73,19 +73,6 @@ function tellingWords(text: string): string[] {
   return wordsOf(text, UNTELLING_WORDS);
 }
 
-/**
- * The only words an extractor may bring of its own when it joins two statements
- * into one sentence. MUCH shorter than `UNTELLING_WORDS`, which also holds "not",
- * "never", "most", "always" and "must": those say nothing about WHICH problem,
- * but they turn a statement round or make it bigger. "Because" and "when" are out
- * too: they claim a link the founder did not make.
- */
-const JOINING_WORDS: ReadonlySet<string> = new Set(
-  "a an the of to in on at by for from with and but who which that this these those it its their they is are was were be been being has have had does do did also".split(
-    " "
-  )
-);
-
 /** What a model puts around a quote. Not "$" or "%": those are part of it. */
 const OUTER_PUNCTUATION =
   /^[\s"'`.,;:!?()[\]{}<>*_\u2013\u2014-]+|[\s"'`.,;:!?()[\]{}<>*_\u2013\u2014-]+$/g;
@@ -108,8 +95,71 @@ function quotedParts(evidence: string): string[] {
     .filter((part) => part.length > 0);
 }
 
+/** "-20%", "$ 300", "> 40 rooms": a number without what stands before it is another number. */
+const NUMBER_FIRST = /^[\p{Sc}\p{N}]/u;
+const SIGN_BEFORE =
+  /(?<=^|[\s("'[])(?:[-+\u2212\u2013]|[~\u2248<>\u2264\u2265]\s?)?(?:\p{Sc}\s?)?$/u;
+const PAIRS = [
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+] as const;
+
 /**
- * The parts as they stand in `text`, or null when one is missing.
+ * The stretch of `text` from `start` to `end`, with what `unwrap` took from the
+ * quote and the founder did write: the sign of a number, and the other half of a
+ * bracket.
+ */
+function asWritten(text: string, start: number, end: number): string {
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  let words = text.slice(start, end);
+  if (NUMBER_FIRST.test(words)) {
+    words = `${SIGN_BEFORE.exec(before)?.[0] ?? ""}${words}`;
+  }
+  for (const [open, close] of PAIRS) {
+    const missing = words.split(open).length - words.split(close).length;
+    if (missing > 0 && after.trimStart().startsWith(close)) {
+      words += close;
+    } else if (missing < 0 && before.trimEnd().endsWith(open)) {
+      words = open + words;
+    }
+  }
+  return words;
+}
+
+/** Not the point in "3.5". A bracket or a quote mark can stand after it. */
+const SENTENCE_STOP = /([.!?\u3002]+)["')\]}]*(?=\s|$)/gu;
+const ASKS =
+  /^\W*(?:(?:and|but|so|or)\s+)?(?:is|are|was|were|am|do|does|did|has|have|had|can|could|will|would|should|may|might|isn't|aren't|wasn't|don't|doesn't|didn't|haven't|hasn't|can't|couldn't|won't|wouldn't|shouldn't|what|which|who|whose|when|where|why|how)\b/i;
+const NEW_CLAUSE = /[,;:\u2013\u2014]/;
+
+/**
+ * Does the founder ASK this rather than say it? A question states nothing.
+ *
+ * "Night audit takes me three hours, is that normal?" does say something: the
+ * quote ends before a new clause does the asking. A sentence that begins as a
+ * question is one to its end.
+ */
+function isAsked(text: string, start: number, end: number): boolean {
+  let from = 0;
+  for (const { 0: stop, 1: marks, index } of text.matchAll(SENTENCE_STOP)) {
+    const to = index + stop.length;
+    if (marks.includes("?") && from < end && start < to) {
+      const isStatedFirst =
+        !ASKS.test(text.slice(from, to)) &&
+        NEW_CLAUSE.test(text.slice(end, to));
+      if (!isStatedFirst) {
+        return true;
+      }
+    }
+    from = to;
+  }
+  return false;
+}
+
+/**
+ * The parts as they stand in `text`, or null when one is missing or is asked.
  *
  * Case is ignored, because a model capitalises a quote it starts a sentence
  * with. Whole words only: "HR" is not found in "three". In order, because that
@@ -125,10 +175,10 @@ function findInOrder(text: string, parts: readonly string[]): string | null {
     );
     pattern.lastIndex = from;
     const match = pattern.exec(text);
-    if (match === null) {
+    if (match === null || isAsked(text, match.index, pattern.lastIndex)) {
       return null;
     }
-    found.push(match[0]);
+    found.push(asWritten(text, match.index, pattern.lastIndex));
     from = pattern.lastIndex;
   }
   return found.join(" ... ");
@@ -258,6 +308,7 @@ function typedPassages(text: string): string[] {
  *  2. Those words and the extractor's value share a telling word. Without this,
  *     "is it that night audits take hours?" answered by "yes, exactly" would
  *     count as stating it.
+ *  3. They say it and do not ask it.
  *
  * What comes back is the FOUNDER'S text, not the extractor's value, so a caller
  * that stores it cannot store more than was said.
@@ -288,48 +339,78 @@ export function founderWordsFor(
   return null;
 }
 
+/**
+ * Words that change nothing about a statement when they are said again around
+ * it. MUCH shorter than `UNTELLING_WORDS`: a word that is not here counts as
+ * something new, so what is missing costs a repeated sentence and what is wrongly
+ * here costs a correction. No negation, no quantity, no time, no past tense.
+ */
+const EMPTY_WORDS: ReadonlySet<string> = new Set(
+  "yes yeah yep yup ok okay sure right correct exactly exact precisely true indeed absolutely definitely totally certainly clearly agree agreed well really very quite actually basically oh ah hm hmm um uh thanks thank please a an the and is are be do does have has it its this that these those they their i me my we us our you your".split(
+    " "
+  )
+);
+/** In a stored statement: leaving one out says something else. */
+const TURNING_WORDS =
+  /^(?:not|no|never|none|nobody|nothing|neither|nor|without|cannot|hardly|barely|rarely|seldom|only|except|unless)$/;
+const NOT_SHORTENED = /n't(?![\p{L}\p{N}])/gu;
+/** A number with everything that stands against it ("$300", "20%", "3.5"), a sign alone, or a word. */
+const SAID_WORD = new RegExp(
+  `\\S*\\p{N}\\S*|[\\p{Sc}%<>~\u2248\u2264\u2265]|[${WORD_CHARS}]+`,
+  "gu"
+);
+const AFTER_NUMBER = /[.,;:!?)\]}"']+$/;
+
+/** The words of a statement in order, without the empty ones. */
+function saidWords(text: string): string[] {
+  const words =
+    norm(text).toLowerCase().replace(NOT_SHORTENED, " not").match(SAID_WORD) ??
+    [];
+  return words
+    .map((word) => word.replace(AFTER_NUMBER, "").replace(PLURAL_S, ""))
+    .filter((word) => word.length > 0 && !EMPTY_WORDS.has(word));
+}
+
+/**
+ * PURE. Does `stored` say this already? Only when every word of it stands there
+ * in the same order, and no word that turns the statement round is left out:
+ * "auditors trust the totals" is not in "auditors do not trust the totals".
+ */
+function isSaidAlready(words: string, stored: string): boolean {
+  const said = saidWords(words);
+  const known = saidWords(stored);
+  let next = 0;
+  for (const word of known) {
+    if (word === said[next]) {
+      next += 1;
+    }
+  }
+  return (
+    next === said.length &&
+    known.every((word) => !TURNING_WORDS.test(word) || said.includes(word))
+  );
+}
+
 const SENTENCE_END = /[.!?]$/;
 
 /**
- * PURE. An established statement together with what the founder has now added to
- * it, or null when they added nothing.
+ * PURE. An established statement with what the founder has now added after it, or
+ * null when they added nothing.
  *
  * For a guarded key that already holds a fact. Writing only the new words there
  * would lose the old ones: "the night audit is done by a temp at weekends" is
  * about the same thing as "night audit takes me three hours a night", and does
- * not replace it.
+ * not replace it. A correction stands beside what it corrects, and the judge
+ * reads both.
  *
- *  1. `merged`, the extractor's own sentence, when it loses no telling word of
- *     the statement and every word in it is the founder's, already stored or
- *     said now (`JOINING_WORDS` aside). Both halves are needed: a sentence that
- *     holds only the new words claims nothing extra and still wipes out the old.
- *  2. Otherwise the statement with the founder's words after it, when they bring
- *     a telling word it lacks. A correction therefore stands beside what it
- *     corrects, and the judge reads both.
+ * The extractor's own sentence is never used to join the two, although it would
+ * read better. No comparison of words can show that a rewrite still says the
+ * same: it can drop a "not", swap who does what, or turn 20 into 20%.
  *
  * `words` is what `founderWordsFor` found.
  */
-export function extendStatement({
-  stored,
-  words,
-  merged,
-}: {
-  stored: string;
-  words: string;
-  merged: string;
-}): string | null {
-  const known = new Set(tellingWords(stored));
-  const kept = new Set(tellingWords(merged));
-  const founders = new Set([...wordsOf(stored), ...wordsOf(words)]);
-  const losesNothing =
-    known.size > 0 && [...known].every((word) => kept.has(word));
-  const addsNothingOfItsOwn = wordsOf(merged, JOINING_WORDS).every((word) =>
-    founders.has(word)
-  );
-  if (losesNothing && addsNothingOfItsOwn) {
-    return norm(merged);
-  }
-  if (tellingWords(words).every((word) => known.has(word))) {
+export function extendStatement(stored: string, words: string): string | null {
+  if (isSaidAlready(words, stored)) {
     return null;
   }
   const extended = `${stored}${SENTENCE_END.test(stored) ? "" : "."} ${words}`;

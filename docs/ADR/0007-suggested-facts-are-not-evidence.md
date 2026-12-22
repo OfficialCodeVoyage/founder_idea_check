@@ -38,7 +38,8 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
   as another fact (`apps/chat/lib/phases/founder-words.ts`). The quoted evidence must stand in the founder's own
   message, not the assistant's (case, outer punctuation and an ellipsis aside), and share a telling word with the
   extractor's value. Words of agreement, quantity and filler are not telling, so "yes, that is exactly the problem"
-  states nothing.
+  states nothing. A question states nothing either ("does it hit other hotels?"). When the extractor returns a fact twice,
+  the one in the founder's words is kept, whatever its confidence.
 - The first message of a picked project is a text the app wrote (`apps/chat/lib/idea-finding/pick-text.ts::PICK_TEXT`) and
   the founder only sent. Its sentences are taken out before the founder's words are looked for, whatever their case and
   line breaks, and no quote may reach across one (`founder-words.ts::typedPassages`). A sentence of it the founder changed
@@ -48,10 +49,9 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
   (`apps/chat/lib/clicked-messages.ts`, and the follow-up questions stored with the chat), so no column says it. A founder
   who types one word for word is asked again.
 - What is stored under a guarded key is the founder's quoted words, not the extractor's rewrite, so a fact never claims
-  more than was said. A fact the founder has already stated is never replaced by a later sentence, only extended: by the
-  extractor's sentence when it loses no telling word of the old statement and every other word in it is the founder's
-  (small joining words aside), and otherwise by adding the quoted words after it. The upsert then changes `idea-finding`
-  to `extracted`. Correct on the facts screen makes the fact the founder's.
+  more than was said. A fact the founder has already stated is never replaced by a later sentence, only extended, by adding
+  the quoted words after it. So a correction stands beside what it corrects, and the judge reads both. The upsert then
+  changes `idea-finding` to `extracted`. Correct on the facts screen makes the fact the founder's.
 - The guard lasts. It covers every key until the problem and the target user are both established, and those two keys for
   good (`apps/chat/lib/phases/extract.ts::guardedKeys`, asked by the extraction prompt and by the code that stores). The
   stored facts cannot carry it: when the founder deletes both suggestions, the interviewer has read them all the same.
@@ -78,12 +78,8 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
   the extractor works out is not. The stricter mistake is the one we accept.
 - Facts in a guarded project read as quotes, not as tidy sentences, also in the export. One the founder came back to reads
   as several, and a correction made in the chat stands after what it corrects. Correct on the facts screen replaces it.
-- The check on the extractor's joined sentence compares words, not meaning. One that puts the founder's own words into
-  another order can still say something they did not.
 - A founder who writes a sentence of their own that is mostly one of the app's ("I plan interviews with people who might
   never come") is refused as well, and has to say it in other words or on the facts screen.
-- Two other buttons send a text the app or a model wrote as the founder's message: a follow-up suggestion under a reply, and
-  "Plan how to find out" on the gate card. The check still takes those for the founder's words (SWEEP-F63).
 - Some agreement still passes: one that repeats a word of the suggestion ("yes, for most hotels"), or one in another
   language than English. What is stored is that sentence and nothing more, and the judge reads it as it stands. A quote cut
   out of a denial would pass too; the judge also reads the transcript.

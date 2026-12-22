@@ -314,6 +314,27 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
       value: "Hotel managers",
       stored: "The night manager",
     },
+    {
+      what: "a quote that ends in a bracket",
+      founder: "Night audit takes hours (all manual).",
+      evidence: "Night audit takes hours (all manual).",
+      value: "Night audit takes hours of manual work",
+      stored: "Night audit takes hours (all manual)",
+    },
+    {
+      what: "a number with its sign",
+      founder: "The night audit budget moved: -20% this year",
+      evidence: "-20% this year",
+      value: "The budget fell 20% this year",
+      stored: "-20% this year",
+    },
+    {
+      what: "a statement with a question after it",
+      founder: "Night audit takes me three hours, is that normal?",
+      evidence: "Night audit takes me three hours",
+      value: "Night audit takes three hours",
+      stored: "Night audit takes me three hours",
+    },
   ])("takes $what, in the founder's words", (c) => {
     const said = fact("problem_statement", c.value, 40, c.evidence);
     const result = reconcileFacts(suggested, [said], {
@@ -350,6 +371,17 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
       value: "HR",
     },
     { what: "no quote at all", founder: SUGGESTION, evidence: " " },
+    {
+      what: "a question",
+      founder: "Our lobby is small. Does it hit other hotels?",
+      evidence: "Does it hit other hotels?",
+      value: "Other hotels are hit",
+    },
+    {
+      what: "a piece of a question",
+      founder: "Is it true that night audits take hours, or is that a myth?",
+      evidence: "night audits take hours",
+    },
   ])("does not take $what for a statement", (c) => {
     const result = reconcileFacts(
       suggested,
@@ -452,11 +484,17 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
       { key: "problem_statement", value: STORED, confidence: 80 },
       { key: "target_user", value: "Night auditors", confidence: 80 },
     ];
-    const reconcile = (value: string, said = SAID, existing = stated) =>
-      reconcileFacts(existing, [fact("problem_statement", value, 80, said)], {
-        guarded: true,
-        turn: turnOf(said),
-      });
+    const reconcile = (
+      value: string,
+      said = SAID,
+      existing = stated,
+      confidence = 80
+    ) =>
+      reconcileFacts(
+        existing,
+        [fact("problem_statement", value, confidence, said)],
+        { guarded: true, turn: turnOf(said) }
+      );
 
     it.each([
       {
@@ -465,11 +503,9 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
         stored: `${STORED}. ${SAID}`,
       },
       {
-        what: "takes the extractor's sentence when it only joins the two",
-        value:
-          "Night audit takes me three hours a night matching receipts by hand, and is done by a temp at weekends",
-        stored:
-          "Night audit takes me three hours a night matching receipts by hand, and is done by a temp at weekends",
+        what: "adds the words when the extractor joined the two itself",
+        value: `${STORED}, and is done by a temp at weekends`,
+        stored: `${STORED}. ${SAID}`,
       },
       {
         what: "adds the words when the sentence says something nobody said",
@@ -487,6 +523,32 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
       expect(result.updates.map((f) => f.value)).toEqual([stored]);
     });
 
+    it.each([
+      ["The totals are not trusted", "they check the PMS totals twice"],
+      ["Auditors do not trust PMS totals", "auditors trust the PMS totals"],
+      ["Auditors can trust PMS totals", "auditors can't trust the PMS totals"],
+      ["Managers trust auditors", "auditors trust managers"],
+      [
+        "Night audit takes three hours",
+        "night audit is not a problem any more",
+      ],
+      ["Night audit is a problem", "the night audit was a problem"],
+      ["Some hotels lose receipts", "sometimes hotels lose receipts"],
+      ["The audit gets 20 receipts wrong", "the audit gets 20% receipts wrong"],
+      ["The audit costs up to 300", "the audit costs up to $300"],
+    ])("keeps %j and adds %j, however sure the extractor is", (old, said) => {
+      const result = reconcile(
+        "The auditors trust the audit, the hotels and their PMS totals",
+        said,
+        [{ ...stated[0], value: old }, stated[1]],
+        50
+      );
+
+      expect(result.updates).toMatchObject([
+        { value: `${old}. ${said}`, confidence: 80 },
+      ]);
+    });
+
     it("is left as it is when the new words add nothing, or do not fit", () => {
       const nothingNew = "yes, the night audit takes hours";
       const full = `Night audit ${"x".repeat(1960)}`;
@@ -501,6 +563,32 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
         ]);
       }
     });
+  });
+
+  it("keeps the founder's statement when the extractor also quotes the assistant", async () => {
+    const theirs = fact(
+      "problem_statement",
+      "Night audit takes two hours",
+      80,
+      "Our night audit eats two hours"
+    );
+    const facts = [fact("problem_statement", ASSISTANT, 90, ASSISTANT), theirs];
+    const read = (knownFacts: KnownFact[], guarded = false) =>
+      extractFacts(
+        { extract: () => Promise.resolve({ facts }) },
+        {
+          guarded,
+          knownFacts,
+          personaPrompt: "PERSONA",
+          phase: PHASE_ONE,
+          turn: turnOf("Our night audit eats two hours."),
+        }
+      );
+
+    expect(await read(suggested)).toEqual([theirs]);
+    // Both suggestions deleted: only the project's own mark is left.
+    expect(await read([], true)).toEqual([theirs]);
+    expect(await read([])).toEqual([facts[0]]);
   });
 
   it("guards a project that holds a suggestion even when the caller does not", () => {

@@ -22,6 +22,7 @@ exported as a folder of documents a coding agent can start from (PRD, planning, 
 | Deep research | multi-step web research tool (from ChatJS) that also searches through the sidecar | `tools/platform/deep-research/` |
 | Simulation | persona reactions to a pitch (OASIS, in the sidecar); a hypothesis generator, never evidence | `lib/research/simulation.ts`, `app/actions/run-simulation.ts` |
 | Businesses for sale | searches marketplaces for businesses close to an idea, with a permission gate per marketplace; never evidence (ADR-0006) | `lib/listings/{sources,types}.ts`, `lib/listings/adapters/`, `app/actions/scan-listings.ts` |
+| Idea finding | reads public posts about a market into ranked problems with word-for-word quotes; relevance, themes, the quote check and the score are code; a run is never evidence. So far the pure rules and the storage | `lib/idea-finding/{types,plan,relevance,cluster,verify-quote,score}.ts`, `lib/db/idea-finding-queries.ts` |
 | Export | a pure plan of every file and byte, returned by a server action and downloaded file by file | `lib/export/handoff.ts`, `app/actions/build-handoff.ts`, `components/export/` |
 | Data | Drizzle schema, queries, migrations | `lib/db/schema.ts`, `lib/db/migrations/` |
 | API surface | tRPC routers, server actions, route handlers | `trpc/routers/_app.ts`, `app/actions/`, `app/api/` |

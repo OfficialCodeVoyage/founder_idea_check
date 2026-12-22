@@ -70,7 +70,7 @@ const RubricLevelsSchema = z.object({
 } satisfies Record<RubricDimension, z.ZodType>);
 
 /** Where a public text stands. The same fields on a signal and on its quotes. */
-const PublicTextSchema = z.object({
+export const PublicTextSchema = z.object({
   sourceId: z.enum(IDEA_FINDING_SOURCE_IDS),
   /**
    * The conversation it belongs to (`DemandSignal.threadId`). REQUIRED, although

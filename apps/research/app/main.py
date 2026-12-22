@@ -8,7 +8,8 @@ are written and tested against it:
      | {"ok": false, "source_id": "...", "kind": "...", "detail": "..."}
 
 A failure of a keyword-free read while its source is paused also carries
-`retry_after_seconds`.
+`retry_after_seconds`, and so does the reply of a community check that a 429, a
+timeout or a pause already running cut short.
 
 A signal may carry `thread_id`, only when the request's options asked for a read
 that names threads. A second route says which proposed subreddits are real (the
@@ -281,12 +282,16 @@ class SimulationRequest(BaseModel):
         return personas
 
 
-def _failure(source_id: str, kind: str, detail: str, *, pause: float | None = None) -> dict:
-    reply = {"ok": False, "source_id": source_id, "kind": kind, "detail": detail}
+def _with_pause(reply: dict, pause: float | None) -> dict:
     if pause:
         # Whole seconds, rounded up: a caller that waits this long is not early.
         reply["retry_after_seconds"] = math.ceil(round(pause, 3))
     return reply
+
+
+def _failure(source_id: str, kind: str, detail: str, *, pause: float | None = None) -> dict:
+    reply = {"ok": False, "source_id": source_id, "kind": kind, "detail": detail}
+    return _with_pause(reply, pause)
 
 
 @app.get("/v1/health")
@@ -381,13 +386,16 @@ def communities(request: CommunitiesRequest) -> dict:
 
     try:
         answers = source.check_communities(request.names)
+    except SourceError as error:
+        return _failure("arctic-shift", error.kind, error.detail)
     except Exception as error:
         return _failure(
             "arctic-shift",
             "schema-drift",
             f"the community check raised {type(error).__name__}: {error}",
         )
-    return {"ok": True, "source_id": "arctic-shift", "communities": answers}
+    reply = {"ok": True, "source_id": "arctic-shift", "communities": answers}
+    return _with_pause(reply, answers.lane_pause)
 
 
 #: The similarity at which `dedupe.dedupe_items` calls two items one (its default).

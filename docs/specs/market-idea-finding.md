@@ -68,9 +68,11 @@ One awaited server action runs all of it, as for listings: no stages, lease or p
   - quotes are cut from comments, recent posts and HN story text read with `tags: "story"`, so a quoted complaint is
     not the quoter's. On HN a quote is a line that starts with ">"; on Reddit it goes on from such a line to the next
     blank line, and a spoiler line (">!text!<") is not one. Reddit's removal notices are not words either.
-- **Pace:** the archive is asked one call at a time, the engine waits out the lane's cool-down (20–60 s; a failed read
-  says how long in `retry_after_seconds`) and stops
-  asking after 150 s; communities it did not reach are listed. The whole run ends within about five minutes.
+  - a request the archive rejects (400, 404, a 422 that is not a timeout) is `schema-drift` in the keyword-free reads
+    and the community check, not `unavailable`: there is nothing to wait out.
+- **Pace:** the archive is asked one call at a time, the engine waits out the lane's cool-down (20–60 s; a failed read,
+  and a check of the communities that was cut short, say how long in `retry_after_seconds`) and stops asking after
+  150 s; communities it did not reach are listed. The whole run ends within about five minutes.
 - **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 25 HN hits; the newest
   1,200 signals are kept and the report says how many were left out; ≤300 classified, ≤10 themes.
 - **Relevance:** `text-embedding-3-small` via `lib/embeddings/provider.ts::getEmbeddingProvider`. A signal is kept when

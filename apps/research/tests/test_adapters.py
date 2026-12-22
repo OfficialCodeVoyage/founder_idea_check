@@ -2005,6 +2005,32 @@ def _check(monkeypatch, archive, names, *, clock=None, cooldown=None, limiter=No
     )
 
 
+class TestARejectedRequest:
+    @pytest.mark.parametrize("status", [400, 404, 422])
+    def test_is_schema_drift_with_no_pause_on_the_single_request_reads(self, monkeypatch, status):
+        rejected = _http_error(SourceUnavailable, status, f"HTTP {status}", body="bad parameter")
+        cooldown = arctic_shift._Cooldown()
+        for kind in ("posts", "comments"):
+            query = _recent_query(_recent_options(kind=kind))
+            with pytest.raises(SourceSchemaDrift, match=f"HTTP {status}") as failure:
+                _read(monkeypatch, _Archive(rejected), query, cooldown=cooldown)
+            assert failure.value.lane_pause is None
+
+        # Every request of a check rejected: the check is wrong, and says so.
+        with pytest.raises(SourceSchemaDrift, match=f"HTTP {status}"):
+            _check(monkeypatch, _Archive(rejected), ["hotels", "travel"], cooldown=cooldown)
+        # One rejected beside one answered: only that name is left open.
+        answers = _check(
+            monkeypatch,
+            _Archive(_listing("hotels"), rejected),
+            ["hotels", "travel"],
+            cooldown=cooldown,
+        )
+        assert [answer["status"] for answer in answers] == ["kept", "unanswered"]
+        assert answers.lane_pause is None
+        assert cooldown.remaining(1000.0) == 0
+
+
 class TestArcticShiftCommunities:
     def test_asks_the_subreddit_search_once_a_name_through_the_limiter(self, monkeypatch):
         acquired = []

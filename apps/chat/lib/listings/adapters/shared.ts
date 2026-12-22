@@ -248,6 +248,7 @@ export async function searchInTurn<Term>({
   label,
   search,
   pauseMs = 0,
+  abortSignal,
 }: {
   sourceId: ListingSourceId;
   terms: readonly Term[];
@@ -255,6 +256,7 @@ export async function searchInTurn<Term>({
   label: (term: Term) => string;
   search: (term: Term) => Promise<TermResult>;
   pauseMs?: number;
+  abortSignal: AbortSignal | undefined;
 }): Promise<ListingFetchOutcome> {
   const found: Listing[] = [];
   const unreadable: string[] = [];
@@ -263,7 +265,18 @@ export async function searchInTurn<Term>({
   let answered = false;
   let failure: HttpFailure | null = null;
 
+  const site = LISTING_SOURCES[sourceId].label;
   for (const [index, term] of terms.entries()) {
+    // No pause after a stop: the pauses alone could outlast the time the scan
+    // still waits, and what was found would be lost.
+    if (abortSignal?.aborted) {
+      failure ??= {
+        kind: "unavailable",
+        detail: `The search was stopped before ${site} answered.`,
+      };
+      missed.push(label(term));
+      continue;
+    }
     if (failure && ENDS_THE_SEARCH.has(failure.kind)) {
       missed.push(label(term));
       continue;
@@ -287,7 +300,6 @@ export async function searchInTurn<Term>({
     }
   }
 
-  const site = LISTING_SOURCES[sourceId].label;
   if (!answered) {
     return sourceFailure(
       sourceId,

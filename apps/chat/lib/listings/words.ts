@@ -214,16 +214,28 @@ const IN_TWO_PARTS = new RegExp(
   "g"
 );
 
-/**
- * PURE. Lowercase, accents dropped, so "Hôtel" and "hotel" are one word, and
- * "e-commerce" and "e commerce" the one word "ecommerce".
- */
+/** PURE. Lowercase, accents dropped, so "Hôtel" and "hotel" are one word. */
+function unaccented(text: string): string {
+  return text.normalize("NFKD").replace(COMBINING_MARKS, "").toLowerCase();
+}
+
+/** PURE. The same, with "e-commerce" and "e commerce" as "ecommerce". */
 function plain(text: string): string {
-  return text
-    .normalize("NFKD")
-    .replace(COMBINING_MARKS, "")
-    .toLowerCase()
-    .replace(IN_TWO_PARTS, (word) => word.replace(JOINT, ""));
+  return unaccented(text).replace(IN_TWO_PARTS, (word) =>
+    word.replace(JOINT, "")
+  );
+}
+
+/**
+ * PURE. The halves of the compounds a text writes as two words and that mean the
+ * same alone: "Skin care booking" is found by "skin". Not "Healthcare", which
+ * does not hold the word "care", and not "no code", which is not about code.
+ */
+function halvesIn(text: string): string[] {
+  return (unaccented(text).match(IN_TWO_PARTS) ?? [])
+    .map((pair) => pair.replace("-", " "))
+    .filter((pair) => COMPOUNDS.get(pair.replace(" ", ""))?.[0] === pair)
+    .flatMap((pair) => pair.split(" "));
 }
 
 /** PURE. The search words, then the other spellings of those that have any. */
@@ -232,20 +244,6 @@ export function withSpellings(words: readonly string[]): string[] {
     wordForms(word).flatMap((form) => COMPOUNDS.get(form) ?? [])
   );
   return [...words, ...others];
-}
-
-/**
- * PURE. The halves of a compound that mean the same alone: a listing about "skin
- * care" is found by "skin". Those written with a hyphen are left out, because
- * "no-code" is not about code.
- */
-function halvesOf(word: string): string[] {
-  return wordForms(word).flatMap((form) =>
-    (COMPOUNDS.get(form) ?? [])
-      .slice(0, 1)
-      .filter((spelling) => !spelling.includes("-"))
-      .flatMap((spelling) => spelling.split(JOINT))
-  );
 }
 
 /** PURE. Every word of a text, in any script, in order. */
@@ -325,7 +323,7 @@ export function pickSearchWords(
  * The small words a sentence cannot do without, in English and in the other
  * languages written in the same letters. A word that is also English ("die",
  * "met", "pour", "fur") or starts a name ("Los Angeles", "MIT", "OS") is in
- * neither list. Nor is one that names something here ("Jest", "EIN").
+ * neither list.
  */
 const ENGLISH_GLUE: ReadonlySet<string> = new Set(
   "the and to for that are with who their they an by from it is of".split(" ")
@@ -334,19 +332,22 @@ const OTHER_GLUE: ReadonlySet<string> = new Set(
   [
     "les une qui dans avec aux ils leurs", // French
     "el una para que por como sus", // Spanish
-    "der das und eine einen nicht ist auf wir", // German
-    "il gli che della nel", // Italian
+    "der das und ein eine einen nicht ist auf wir", // German
+    "il gli che della sono nel", // Italian
     "uma nao em sao", // Portuguese
     "het een voor niet zijn", // Dutch
-    "dla nie ktore oraz", // Polish
+    "dla nie jest ktore oraz", // Polish
   ]
     .join(" ")
     .split(" ")
 );
+/** Names of something as well (the EIN, Jest), so the model may choose them. */
+const ALSO_NAMES: ReadonlySet<string> = new Set(["ein", "jest", "sono"]);
 /** Never a search word, whatever the model answers ("software as a service"). */
 const SMALL_WORDS: ReadonlySet<string> = new Set([
   ...ENGLISH_GLUE,
   ..."as at be in no on or our we your".split(" "),
+  ...[...OTHER_GLUE].filter((word) => !ALSO_NAMES.has(word)),
 ]);
 /** Asked for with its accent: without it, it is the English word "fur". */
 const GERMAN_FOR = /(?<!\p{L})für(?!\p{L})/giu;
@@ -396,11 +397,9 @@ export function matchByWords(
   listing: Listing,
   keywords: readonly string[]
 ): MatchedListing | null {
+  const text = `${listing.title} ${listing.summary}`;
   const present = new Set(
-    wordsOf(`${listing.title} ${listing.summary}`).flatMap((word) => [
-      ...wordForms(word),
-      ...halvesOf(word),
-    ])
+    [...wordsOf(text), ...halvesIn(text)].flatMap(wordForms)
   );
   const mentioned = keywords.filter((keyword) =>
     wordForms(keyword).some((form) => present.has(form))

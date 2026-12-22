@@ -167,6 +167,7 @@ export function createTrustMrrAdapter({
     return searchInTurn<TrustMrrCategory | null>({
       sourceId: SOURCE_ID,
       terms: categories.length > 0 ? categories : [null],
+      abortSignal,
       label: (category) =>
         category ? `the ${category} category` : "all categories",
       search: (category) =>

@@ -130,6 +130,7 @@ export function createSideProjectorsAdapter({
       terms: withSpellings(plan.keywords.slice(0, MAX_KEYWORDS)),
       label: (keyword) => `"${keyword}"`,
       pauseMs: PAUSE_MS,
+      abortSignal,
       search: async (keyword) => {
         const reply = await fetchJson({
           site: "SideProjectors",

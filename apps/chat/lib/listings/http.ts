@@ -75,7 +75,16 @@ const NOT_A_HEADER_VALUE = /ByteString|header value/i;
 
 /** PURE. The request could not even be built: a key no header can carry. */
 function wasNeverBuilt(error: unknown): boolean {
-  return error instanceof TypeError && NOT_A_HEADER_VALUE.test(error.message);
+  if (!(error instanceof TypeError)) {
+    return false;
+  }
+  const { cause } = error;
+  // The same refusal comes from two places in Node, each with its own words.
+  const refusedByClient =
+    cause instanceof Error &&
+    "code" in cause &&
+    cause.code === "UND_ERR_INVALID_ARG";
+  return refusedByClient || NOT_A_HEADER_VALUE.test(error.message);
 }
 
 /** NEVER THROWS. One JSON request: the parsed body, or why there is none. */

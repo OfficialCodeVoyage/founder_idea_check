@@ -92,6 +92,7 @@ export function createAcquireAdapter({
       sourceId: SOURCE_ID,
       terms: plan.phrases.slice(0, MAX_PHRASES),
       label: (phrase) => `"${phrase}"`,
+      abortSignal,
       search: async (phrase) => {
         const reply = await fetchJson({
           site: "Acquire.com",

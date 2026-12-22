@@ -90,8 +90,71 @@ function quotedParts(evidence: string): string[] {
     .filter((part) => part.length > 0);
 }
 
+/** "-20%", "$ 300", "> 40 rooms": a number without what stands before it is another number. */
+const NUMBER_FIRST = /^[\p{Sc}\p{N}]/u;
+const SIGN_BEFORE =
+  /(?<=^|[\s("'[])(?:[-+\u2212\u2013]|[~\u2248<>\u2264\u2265]\s?)?(?:\p{Sc}\s?)?$/u;
+const PAIRS = [
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+] as const;
+
 /**
- * The parts as they stand in `text`, or null when one is missing.
+ * The stretch of `text` from `start` to `end`, with what `unwrap` took from the
+ * quote and the founder did write: the sign of a number, and the other half of a
+ * bracket.
+ */
+function asWritten(text: string, start: number, end: number): string {
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  let words = text.slice(start, end);
+  if (NUMBER_FIRST.test(words)) {
+    words = `${SIGN_BEFORE.exec(before)?.[0] ?? ""}${words}`;
+  }
+  for (const [open, close] of PAIRS) {
+    const missing = words.split(open).length - words.split(close).length;
+    if (missing > 0 && after.trimStart().startsWith(close)) {
+      words += close;
+    } else if (missing < 0 && before.trimEnd().endsWith(open)) {
+      words = open + words;
+    }
+  }
+  return words;
+}
+
+/** Not the point in "3.5". A bracket or a quote mark can stand after it. */
+const SENTENCE_STOP = /([.!?\u3002]+)["')\]}]*(?=\s|$)/gu;
+const ASKS =
+  /^\W*(?:(?:and|but|so|or)\s+)?(?:is|are|was|were|am|do|does|did|has|have|had|can|could|will|would|should|may|might|isn't|aren't|wasn't|don't|doesn't|didn't|haven't|hasn't|can't|couldn't|won't|wouldn't|shouldn't|what|which|who|whose|when|where|why|how)\b/i;
+const NEW_CLAUSE = /[,;:\u2013\u2014]/;
+
+/**
+ * Does the founder ASK this rather than say it? A question states nothing.
+ *
+ * "Night audit takes me three hours, is that normal?" does say something: the
+ * quote ends before a new clause does the asking. A sentence that begins as a
+ * question is one to its end.
+ */
+function isAsked(text: string, start: number, end: number): boolean {
+  let from = 0;
+  for (const { 0: stop, 1: marks, index } of text.matchAll(SENTENCE_STOP)) {
+    const to = index + stop.length;
+    if (marks.includes("?") && from < end && start < to) {
+      const isStatedFirst =
+        !ASKS.test(text.slice(from, to)) &&
+        NEW_CLAUSE.test(text.slice(end, to));
+      if (!isStatedFirst) {
+        return true;
+      }
+    }
+    from = to;
+  }
+  return false;
+}
+
+/**
+ * The parts as they stand in `text`, or null when one is missing or is asked.
  *
  * Case is ignored, because a model capitalises a quote it starts a sentence
  * with. Whole words only: "HR" is not found in "three". In order, because that
@@ -107,10 +170,10 @@ function findInOrder(text: string, parts: readonly string[]): string | null {
     );
     pattern.lastIndex = from;
     const match = pattern.exec(text);
-    if (match === null) {
+    if (match === null || isAsked(text, match.index, pattern.lastIndex)) {
       return null;
     }
-    found.push(match[0]);
+    found.push(asWritten(text, match.index, pattern.lastIndex));
     from = pattern.lastIndex;
   }
   return found.join(" ... ");
@@ -125,6 +188,7 @@ function findInOrder(text: string, parts: readonly string[]): string | null {
  *  2. Those words and the extractor's value share a telling word. Without this,
  *     "is it that night audits take hours?" answered by "yes, exactly" would
  *     count as stating it.
+ *  3. They say it and do not ask it.
  *
  * What comes back is the FOUNDER'S text, not the extractor's value, so a caller
  * that stores it cannot store more than was said.

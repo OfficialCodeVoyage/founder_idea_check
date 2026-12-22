@@ -106,13 +106,29 @@ Rules:
   return { system, prompt };
 }
 
+function isBetter(
+  candidate: ExtractedFact,
+  existing: ExtractedFact,
+  isUsable: (fact: ExtractedFact) => boolean
+): boolean {
+  const usable = isUsable(candidate);
+  return usable === isUsable(existing)
+    ? candidate.confidence > existing.confidence
+    : usable;
+}
+
 /**
  * PURE. Drops facts that are out of vocabulary, unevidenced, empty or
  * low-confidence, then dedupes by key keeping the highest confidence.
+ *
+ * `isUsable` goes before confidence. In a guarded project the extractor can
+ * return one key twice, once from the assistant's words and once from the
+ * founder's. The first is refused later, and by then the second would be gone.
  */
 export function sanitizeFacts(
   facts: ExtractedFact[],
-  allowedKeys: readonly string[]
+  allowedKeys: readonly string[],
+  isUsable: (fact: ExtractedFact) => boolean = () => true
 ): ExtractedFact[] {
   const allowed = new Set(allowedKeys);
   const best = new Map<string, ExtractedFact>();
@@ -131,7 +147,7 @@ export function sanitizeFacts(
     }
     const candidate: ExtractedFact = { ...raw, key, value };
     const existing = best.get(key);
-    if (!existing || candidate.confidence > existing.confidence) {
+    if (!existing || isBetter(candidate, existing, isUsable)) {
       best.set(key, candidate);
     }
   }
@@ -292,5 +308,10 @@ export async function extractFacts(
     return [];
   }
 
-  return sanitizeFacts(parsed.data.facts, input.phase.factKeys);
+  const guarded = holdsSuggestion(input.knownFacts);
+  return sanitizeFacts(
+    parsed.data.facts,
+    input.phase.factKeys,
+    (fact) => !guarded || founderWordsFor(fact, input.turn) !== null
+  );
 }

@@ -311,6 +311,27 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
       value: "Hotel managers",
       stored: "The night manager",
     },
+    {
+      what: "a quote that ends in a bracket",
+      founder: "Night audit takes hours (all manual).",
+      evidence: "Night audit takes hours (all manual).",
+      value: "Night audit takes hours of manual work",
+      stored: "Night audit takes hours (all manual)",
+    },
+    {
+      what: "a number with its sign",
+      founder: "The night audit budget moved: -20% this year",
+      evidence: "-20% this year",
+      value: "The budget fell 20% this year",
+      stored: "-20% this year",
+    },
+    {
+      what: "a statement with a question after it",
+      founder: "Night audit takes me three hours, is that normal?",
+      evidence: "Night audit takes me three hours",
+      value: "Night audit takes three hours",
+      stored: "Night audit takes me three hours",
+    },
   ])("takes $what, in the founder's words", (c) => {
     const said = fact("problem_statement", c.value, 40, c.evidence);
     const result = reconcileFacts(suggested, [said], {
@@ -347,6 +368,17 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
       value: "HR",
     },
     { what: "no quote at all", founder: SUGGESTION, evidence: " " },
+    {
+      what: "a question",
+      founder: "Our lobby is small. Does it hit other hotels?",
+      evidence: "Does it hit other hotels?",
+      value: "Other hotels are hit",
+    },
+    {
+      what: "a piece of a question",
+      founder: "Is it true that night audits take hours, or is that a myth?",
+      evidence: "night audits take hours",
+    },
   ])("does not take $what for a statement", (c) => {
     const result = reconcileFacts(
       suggested,
@@ -386,6 +418,29 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
     expect(
       reconcileFacts([], repeated, { guarded: false, turn }).inserts
     ).toEqual(repeated);
+  });
+
+  it("keeps the founder's statement when the extractor also quotes the assistant", async () => {
+    const theirs = fact(
+      "problem_statement",
+      "Night audit takes two hours",
+      80,
+      "Our night audit eats two hours"
+    );
+    const facts = [fact("problem_statement", ASSISTANT, 90, ASSISTANT), theirs];
+    const read = (knownFacts: KnownFact[]) =>
+      extractFacts(
+        { extract: () => Promise.resolve({ facts }) },
+        {
+          knownFacts,
+          personaPrompt: "PERSONA",
+          phase: PHASE_ONE,
+          turn: turnOf("Our night audit eats two hours."),
+        }
+      );
+
+    expect(await read(suggested)).toEqual([theirs]);
+    expect(await read([])).toEqual([facts[0]]);
   });
 
   it("guards a project that holds a suggestion even when the caller does not", () => {

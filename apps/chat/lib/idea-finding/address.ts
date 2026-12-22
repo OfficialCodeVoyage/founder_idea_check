@@ -17,6 +17,9 @@ const DOTTED =
 const LETTER = /\p{L}/u;
 /** "/buy", "?ref=me" and ":8080", but not the "?" that ends a question. */
 const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
+const SLASH = /^\.*[/\\]/;
+/** No ending of a web address has one letter or a number: "a.m./p.m.", "3.5/5". */
+const ENDING = /^\p{L}{2,}$/u;
 /** What makes the words behind it part of a link, a mailbox or another name. */
 const JOINED_BEFORE = /(?:\/\/|[@_])$/;
 const WWW = /^www\./;
@@ -42,6 +45,18 @@ const DOUBTFUL_ENDINGS: ReadonlySet<string> = new Set(
   )
 );
 
+/** Endings of files, as in "Node.js/React". No web address has one. */
+const FILE_ENDINGS: ReadonlySet<string> = new Set(
+  "js ts jsx json csv xls xlsx pdf doc docx txt xml html php exe".split(" ")
+);
+/**
+ * Hosts that lead to one person's chat or page. An address without a path too:
+ * "joe.t.me" is a whole one, and no sentence ends and goes on like this.
+ */
+const CONTACT_HOSTS: ReadonlySet<string> = new Set(
+  "t.me m.me wa.me fb.me ig.me g.page".split(" ")
+);
+
 type Domain = {
   /** In lower case and without "www.". */
   name: string;
@@ -56,10 +71,16 @@ function toPlain(text: string): string {
   return text.normalize("NFKC").replace(INVISIBLE, "");
 }
 
+/**
+ * A NAME, AN ENDING AND A SLASH IS A LINK, WHATEVER THE NAME AND THE ENDING ARE:
+ * "t.me/joe" and "linktr.ee/joe" as much as "hotelfix.com/buy". The lists of
+ * endings are for a name that nothing follows, which can be two sentences.
+ */
 function readDomains(plain: string): Domain[] {
   return Array.from(plain.matchAll(DOTTED)).flatMap((match) => {
     const run = match[0].toLowerCase();
-    const hasPath = LETTER_OR_NUMBER.test(match.groups?.rest ?? "");
+    const rest = match.groups?.rest ?? "";
+    const hasPath = LETTER_OR_NUMBER.test(rest);
     let isCertain = WWW.test(run);
     let isDoubtful = false;
     const labels = run.split(".");
@@ -70,11 +91,23 @@ function readDomains(plain: string): Domain[] {
       }
       // No ending has a hyphen: "hotelfix.com- it works".
       const [ending] = label.split("-");
-      // "e.g.", "a.m." and "3.5" have a single letter or a number before the dot.
-      const isNamed = before.length > 1 && LETTER.test(before);
+      // One letter can be a name, "t.me". Two in a row are an abbreviation that
+      // the next word touches: "from 11 p.m.to 7", "e.g.hotels/motels".
+      const isAbbreviation =
+        before.length === 1 && labels[index - 2]?.length === 1;
+      const isNamed = LETTER.test(before) && !isAbbreviation;
       const isAlsoAWord = isNamed && DOUBTFUL_ENDINGS.has(ending);
-      isCertain ||= SITE_ENDINGS.has(ending) || (isAlsoAWord && hasPath);
-      isDoubtful ||= isAlsoAWord || (isNamed && hasPath && LETTER.test(ending));
+      const isBeforePath =
+        isNamed &&
+        hasPath &&
+        index === labels.length - 1 &&
+        ENDING.test(ending);
+      isCertain ||=
+        SITE_ENDINGS.has(ending) ||
+        CONTACT_HOSTS.has(`${before}.${ending}`) ||
+        (isAlsoAWord && hasPath) ||
+        (isBeforePath && SLASH.test(rest) && !FILE_ENDINGS.has(ending));
+      isDoubtful ||= isAlsoAWord || isBeforePath;
     }
     return isCertain || isDoubtful
       ? [

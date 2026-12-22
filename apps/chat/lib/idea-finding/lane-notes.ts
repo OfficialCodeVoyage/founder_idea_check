@@ -58,6 +58,35 @@ export function unansweredNote(name: string, reason: string | null): string {
   return `The Reddit archive did not say whether r/${name} is a real community, so it was not read${reason ? ` (${reason.replace(LAST_FULL_STOP, "")})` : ""}.`;
 }
 
+/**
+ * PURE. Why the archive was not read when it had no answer about `reasons.length`
+ * of the communities and the others are not worth reading. In the words the names
+ * came back with, each once: one that repeats another inside a longer sentence
+ * ("not asked, after this: ...") adds nothing.
+ */
+export function noAnswerWhy(
+  named: number,
+  reasons: readonly (string | null)[]
+): string {
+  const given = [
+    ...new Set(
+      reasons.flatMap((reason) =>
+        reason ? [reason.replace(LAST_FULL_STOP, "")] : []
+      )
+    ),
+  ];
+  const own = given.filter(
+    (reason) =>
+      !given.some((other) => other !== reason && reason.includes(other))
+  );
+  const why = own.length > 0 ? ` (${own.join("; ")})` : "";
+  const dropped = named - reasons.length;
+  if (dropped > 0) {
+    return `it did not say whether ${reasons.length} of the ${named} communities the AI named can be read${why}, and the other ${dropped} ${dropped === 1 ? "is" : "are"} not worth reading`;
+  }
+  return `it did not say whether the ${named === 1 ? "community" : `${named} communities`} the AI named can be read${why}`;
+}
+
 export function notReachedNote(what: string, why: string): string {
   return `${what} not reached: ${why}.`;
 }

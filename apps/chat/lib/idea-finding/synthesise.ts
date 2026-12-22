@@ -3,7 +3,7 @@ import { type AskModel, asPromptData } from "@/lib/ai/model-call";
 import { oneLine } from "@/lib/utils/one-line";
 import { holdsAddress, holdsUnquotableAddress } from "./address";
 import type { PainPoint } from "./classify";
-import type { ProposedCandidate } from "./score";
+import { type ProposedCandidate, rankCandidates } from "./score";
 import { MIN_CANDIDATE_QUOTES } from "./types";
 import { type RunSignal, verifyQuote } from "./verify-quote";
 
@@ -64,6 +64,47 @@ function mostTellingFirst(a: PainPoint, b: PainPoint): number {
   return fromTheMarket(b) - fromTheMarket(a) || shown(b) - shown(a);
 }
 
+/** PURE. Every choice of at most `max` items, those with the earlier ones first. */
+function choicesOf<T>(items: readonly T[], max: number): T[][] {
+  if (items.length === 0 || max === 0) {
+    return [[]];
+  }
+  const [first, ...rest] = items;
+  return [
+    ...choicesOf(rest, max - 1).map((others) => [first, ...others]),
+    ...choicesOf(rest, max),
+  ];
+}
+
+/**
+ * PURE. Cuts the verified quotes to `MAX_QUOTES`, so that the problem passes the
+ * rules whenever any choice of them would.
+ *
+ * EVERY CHOICE IS PUT TO THE RULES, at most 247 for eight quotes. An order alone
+ * cannot do it: people from the market first can push out the only quote from a
+ * second thread, and of two copies of one sentence only one may stand in it. Of
+ * the choices that pass, the one with the most quotes is kept, then the one with
+ * those the model named first, which are the clearest.
+ *
+ * When none passes nothing is cut: the problem is dropped, and the reason a
+ * founder reads has to be true of all that was found.
+ */
+function cutQuotes(proposed: ProposedCandidate): ProposedCandidate {
+  let best = proposed;
+  let most = 0;
+  for (const quotes of choicesOf(proposed.quotes, MAX_QUOTES)) {
+    if (quotes.length > most) {
+      const choice = { ...proposed, quotes };
+      const [passed] = rankCandidates([choice]).candidates;
+      if (passed && passed.quotes.length > most) {
+        best = choice;
+        most = passed.quotes.length;
+      }
+    }
+  }
+  return best;
+}
+
 /**
  * Null when the model says the posts do not share one problem. Rejects when the
  * call failed or its answer could not be used. A quote that does not verify is
@@ -122,11 +163,11 @@ async function writeUpTheme(
       ? [{ ...verified, levels: point.levels, speaker: point.speaker }]
       : [];
   });
-  return {
+  return cutQuotes({
     problemStatement: readText(output.problemStatement, MAX_STATEMENT_CHARS),
-    quotes: quotes.slice(0, MAX_QUOTES),
+    quotes,
     targetUser: readText(output.targetUser, MAX_TARGET_USER_CHARS),
-  };
+  });
 }
 
 /**

@@ -275,7 +275,8 @@ function explainNone({
   const notAFinding =
     "This is not a finding that the market has no problems. Try other words for it.";
   if (found === 0) {
-    return `The sources had no post or comment for this search that could be quoted. ${notAFinding}`;
+    // Not "the sources had none": one of them may not have been read at all.
+    return `No post or comment that could be quoted came back for this search. ${notAFinding}`;
   }
   if (relevant === 0) {
     return `${countPosts(found)} came back and none was close to the problems searched for, so none was read. ${notAFinding}`;

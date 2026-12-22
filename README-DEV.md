@@ -113,6 +113,20 @@ most 10 US cents there.
 TrustMRR, Acquire.com and Flippa are barred in hosted mode. Why each marketplace is in or out is in
 [ADR-0006](docs/ADR/0006-businesses-for-sale-sources.md).
 
+## Market idea finding
+
+Off, and without a screen so far: `features.ideaFinding` in `apps/chat/chat.config.ts`. The plan and the build order are in
+[the spec](docs/specs/market-idea-finding.md). A run reads public posts about a market and proposes problems worth
+testing. It needs, in `.env.local`:
+
+- `ANTHROPIC_API_KEY` for the reading and `OPENAI_API_KEY` for the comparing. Without both it refuses before it spends
+  anything.
+- **The research sidecar, running** (above). Hacker News is on from the start. For Reddit, add `arctic-shift` to
+  `RESEARCH_ENABLED_SOURCES` and restart the app and the sidecar. Without it a run reads Hacker News alone and says so.
+
+A run takes up to five minutes and is estimated at 2 to 4 US cents on your keys, not measured yet. It is charged also when
+it fails. Its tests use no key and no network: `lib/idea-finding/run.test.ts` and `app/actions/idea-finding.test.ts`.
+
 ## Environment
 
 - **One env file.** `.env.local` at the repository root is the only one the app, the database tools, the evals and

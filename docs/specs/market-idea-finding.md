@@ -1,8 +1,9 @@
 # Spec — Market idea finding (2026-11-12, updated 2026-12-21)
 
-Status: approved by the owner on 2026-12-21, nothing built. Checked that day against `main` at #51, which holds the
-businesses-for-sale work this reuses (`lib/listings/`, ADR-0006). Code name `idea-finding`, never "discovery"
-(`lib/phases/definitions-discovery.ts` is customer discovery). Paths are under `apps/chat/` unless they say otherwise.
+Status: approved by the owner on 2026-12-21 and being built in the order at the end, with the flag off. Checked that day
+against `main` at #51, which holds the businesses-for-sale work this reuses (`lib/listings/`, ADR-0006). Code name
+`idea-finding`, never "discovery" (`lib/phases/definitions-discovery.ts` is customer discovery). Paths are under
+`apps/chat/` unless they say otherwise.
 
 **Goal:** a founder who knows a market but has no idea types it ("hotels"), gets 5–10 ranked problem candidates, each
 backed by verbatim public quotes with links, picks one, and starts a new project at phase 1.
@@ -47,12 +48,21 @@ and BLS (v2); every "avoid" source; comparing markets; scheduled re-runs; quotes
 A helper private to a listings file moves to a shared file in the PR that first needs it; both features import it.
 
 ## How candidates are found (`lib/idea-finding/`; pure, with injected model and sidecar calls)
-One awaited server action runs all of it, as for listings: no stages, lease or polling, and nothing relies on `after()`.
+One awaited server action (`app/actions/idea-finding.ts::startIdeaFindingRun`) runs all of it, as for listings: no
+stages, lease or polling, and nothing relies on `after()`. The steps are `run.ts::runIdeaFinding`, which never throws: a
+step that fails ends the run with its name and a reason, and what part of a step missed is in the result.
+- **Before anything is spent** the action checks the session, the flag, the market (1–200 characters, with a letter in
+  it), the gateway's key, `OPENAI_API_KEY`, that a source is open and that the rubric file reads.
+- **One run at a time for one user.** A second start for the same market gets the first one's answer, for another market
+  "already running". The answer is kept for 3 s after the run ends, because Next.js sends a tab's server actions one after
+  another: the second click of a double click arrives when the first run is over. This is held in the server's memory, so
+  it does not cover two server processes or a restart.
 - **Communities:** a new sidecar route `POST /v1/communities` (behind `require_caller` and the source gate) asks Arctic
-  Shift's `/api/subreddits/search` about each proposed name (at most 10 a call). One is kept only if it exists, is not
+  Shift's `/api/subreddits/search` about each proposed name (at most 10 a call); the app asks it with
+  `lib/signals/sidecar.ts::createSidecarCommunityCheck`. One is kept only if it exists, is not
   `over18` and has ≥1,000 subscribers; dropped and unanswered ones are listed, and so is a user's `u_…` profile
   (dropped unasked).
-- **Fetch:** per community, the newest posts and comments of the last 12 months; HN per query. It goes through
+- **Fetch:** per community, the newest posts and comments; HN per query; both from the last 12 months. It goes through
   `runSignalHarvest`, so the permission gate (`decideProviderGate`, `assert_permitted`) and url grounding
   (`ground_candidates`) apply unchanged. No new source id, only `options`:
   - `arctic-shift` `{subreddits: [one], kind: "posts"|"comments", recent: true}`: no keyword and one subreddit per call
@@ -71,11 +81,19 @@ One awaited server action runs all of it, as for listings: no stages, lease or p
   - quotes are cut from comments, recent posts and HN story text read with `tags: "story"`, so a quoted complaint is
     not the quoter's. On HN a quote is a line that starts with ">"; on Reddit it goes on from such a line to the next
     blank line, and a spoiler line (">!text!<") is not one. Reddit's removal notices are not words either.
-- **Pace:** the archive is asked one call at a time, the engine waits out the lane's cool-down (20–60 s; a failed read
-  says how long in `retry_after_seconds`) and stops
-  asking after 150 s; communities it did not reach are listed. The whole run ends within about five minutes.
+- **Pace:** the archive is asked one call at a time, community by community in the plan's order, and nothing after 150 s,
+  the check of the names included. After a failure the engine waits what `retry_after_seconds` says, or 60 s when a
+  failure that may pass gives no number, unless the wait would outlast the 150 s. A read that failed while the lane was
+  paused is asked once more, because the pause can have begun in the check and the read was then never sent. A refusal no
+  wait can cure (403, disabled, no credential) ends the lane. HN is read beside it, also one call at a time, and given up
+  after three failures in a row. Communities that were not reached are listed.
+- **Time:** plan 20 s, reading 150 s, each use of the embeddings 20 s, classify 45 s, synthesise 40 s: 295 s, and at most
+  5 s more for each step whose call does not stop when told. A call that is stopped is charged at the most it can have cost.
 - **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 25 HN hits; the newest
-  1,200 signals are kept and the report says how many were left out; ≤300 classified, ≤10 themes.
+  1,200 signals are kept and the newest 300 relevant ones classified, and `leftOut` says how many were left out by either;
+  ≤10 themes. Six busy communities can fill both with recent posts, so that older HN items are not read.
+- **What can never be quoted is not read:** a bare headline or a signal without a thread is dropped before the embeddings
+  (`verify-quote.ts::isQuotable`). Most HN stories are links and go here.
 - **One complaint once:** before anything is classified, `score.ts::uniqueSignals` keeps one signal for each url and one
   for each text of its own (the title only where there is no text), without case or punctuation. One person's post in
   three communities is one signal.
@@ -86,11 +104,21 @@ One awaited server action runs all of it, as for listings: no stages, lease or p
   and names the variable.
 - **Classify:** batches of 25. Per signal: `speaker` (`works-in-market`|`customer`|`vendor`|`unclear`), `pain` (one
   sentence), `span` (verbatim) and `levels` (1–5 per rubric dimension shown, using the bands in
-  `prompts/persona/problem-validation-rubric.md`). A signal with no pain is dropped.
+  `prompts/persona/problem-validation-rubric.md`, read from that file). A signal with no pain is dropped. A batch that
+  fails is counted in `gaps` as unread and the others carry on.
 - **Cluster:** greedy leader clustering on each `pain` embedding, cosine `>= THEME_MIN` (start 0.75), largest first. An
   item joins the first theme whose leader it is close enough to. Items are taken in the order of their signal's url, so
   the order they arrive in changes nothing; equal themes keep that order. The sidecar's `pipeline/cluster.py` is lexical,
   so it is not reused.
+- **Synthesise:** one call for each theme of 3 or more signals; a smaller one can never have its three quotes. The model is
+  shown at most 20 of them (number, speaker, pain, span) and answers with up to 8 numbers, a statement (≤300 characters)
+  and a target user (≤120). It writes no quote: the words are the `span` that classify copied from that signal, so a quote
+  and the levels beside it come from the same reading. A statement with a web address, an e-mail address or a user's name
+  is not used, and a quote with one is dropped. An empty list means "not one problem". At most 6 quotes are kept.
+- **What a run may say.** "No problem was found" needs 50 signals read (a starting value, like `RELEVANCE_MIN`). With
+  fewer, `thinReason` says how little was read and that this is no finding. When no post came back and a source failed, the
+  run failed. `gaps` names what neither a lane nor a community says: HN searches that failed beside others that answered,
+  signals in a failed batch, problems that could not be written up.
 
 ## Scoring (code, never the model): `lib/idea-finding/score.ts::scoreCandidate`
 ```ts
@@ -110,8 +138,9 @@ The band is worked out from the stored score and not stored.
 Cards call it a "public-signal score", not a validation score; the gate never reads it.
 
 ## Verbatim quotes: `lib/idea-finding/verify-quote.ts::verifyQuote`
-The model cites a reference number and some words, never a url. **The founder always sees the whole sentence:** the
-stored and shown quote is not the cited words but the sentence or sentences they stand in, as they stand in the source.
+The model cites a reference number and some words (classify's `span`), never a url. **The founder always sees the whole
+sentence:** the stored and shown quote is not the cited words but the sentence or sentences they stand in, as they stand
+in the source.
 "need a better tool" is shown as "We do not need a better tool.", and "5 hours" as part of "3–5 hours".
 
 - **Finding them:** the signal must be one the model was given under that number, and the cited words (20–300 chars) must
@@ -134,7 +163,7 @@ check can be replayed.
 ## Data model (PR 3, migration `0057`; CHECKs hand-written per `.claude/rules/db.md`)
 The stored shapes are zod schemas in `lib/idea-finding/types.ts`, parsed on read and before the write.
 - `IdeaFindingRun`: `id`, `createdAt`, `userId` → User (cascade, indexed), `market` (CHECK 1–200 chars), `result` jsonb
-  (plan, checked communities, lanes, quoted signals only, `leftOut` for the signals over the cap, `thinReason`);
+  (plan, checked communities, lanes, quoted signals only, `leftOut` for the signals over the cap, `gaps`, `thinReason`);
   `spentCents` (CHECK ≥ 0). It is written once, when the run ends, so signals nobody quoted are never stored.
 - `ProblemCandidate`: `id`, `runId` → run (cascade), `rank` (CHECK 1–10, unique per run; that index serves the cascade),
   `problemStatement`, `targetUser`, `quotes` jsonb `[{sourceId, threadId, community, url, publishedAt, text, speaker,
@@ -232,20 +261,24 @@ groups (behind a login).
 ## Cost per run (an estimate, to be measured in PR 7: no paid call was made for this spec)
 Prices per million tokens: `claude-haiku-5-5` $0.10 in / $0.50 out
 (`lib/ai/gateways/anthropic-models.ts::ANTHROPIC_MODELS`), `text-embedding-3-small` $0.02
-(`lib/embeddings/text.ts::embeddingCostCents`). Guesses: ~130 tokens a signal (500 chars), thinking 0–1× the visible
+(`lib/embeddings/text.ts::embeddingCostCents`). Guesses: ~100–130 tokens a signal (500 chars), thinking 0–1× the visible
 output.
 
 | Step | Calls | Tokens in / out per call | Cents in + out |
 |---|---|---|---|
-| Plan | 1 | 1.5k / 1–2k | 0.02 + 0.05–0.10 |
-| Embed 1,200 signals, then 300 pains | 2 | 162k in all | 0.32 |
-| Classify | ≤12 | 4.1k / 1.25–2.5k | 0.49 + 0.75–1.50 |
-| Synthesise | ≤10 | 3k / 0.8–2k | 0.30 + 0.40–1.00 |
+| Plan | 1 | 0.25k / 0.2–1k | 0.00 + 0.01–0.05 |
+| Embed 1,200 signals, then 300 pains | 2 | 124–167k in all | 0.25–0.33 |
+| Classify | ≤12 | 3.7–4.7k / 0.9–3.6k | 0.45–0.56 + 0.54–2.16 |
+| Synthesise | ≤10 | 1.4–3k / 0.1–0.5k | 0.14–0.30 + 0.05–0.25 |
 
-**A full run is about 2.3–3.7¢, recorded as 3–4¢** (`CostAccumulator.settle` rounds up). With `maxOutputTokens` 8,000 on
-each of the 23 calls it cannot pass about 10¢. Haiku 5.5 charges five times both rates for a prompt over 100,000 tokens;
-the largest here is about 4,100. Keep the batches: all 1,200 signals in one prompt (156k) would cost 7.8¢ for input
-alone. `deductCredits` records the spend after the run, failed or not. The balance is a meter: nothing is reserved or
+The prompts were measured on 2026-12-21 with full-length posts and the app's own token counter (o200k); the higher figure
+allows for longer quotes and for Claude counting a quarter more. Their fixed parts are 240, 730 and 270 tokens. The low
+output is half the posts naming a problem and no thinking, the high one every post naming one and as much thinking again.
+
+**A full run is about 1.4–3.7¢, recorded as 2–4¢** (`CostAccumulator.settle` rounds up). With `maxOutputTokens` 8,000 on
+each of the 23 calls it cannot pass about 11¢ (9.2 of output). Haiku 5.5 charges five times both rates for a prompt over
+100,000 tokens; the largest here is under 5,000. Keep the batches: all 1,200 signals in one prompt (156k) would cost 7.8¢
+for input alone. `deductCredits` records the spend after the run, failed or not. The balance is a meter: nothing is reserved or
 refused.
 
 ## Risks / rollback

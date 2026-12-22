@@ -22,7 +22,7 @@ exported as a folder of documents a coding agent can start from (PRD, planning, 
 | Deep research | multi-step web research tool (from ChatJS) that also searches through the sidecar | `tools/platform/deep-research/` |
 | Simulation | persona reactions to a pitch (OASIS, in the sidecar); a hypothesis generator, never evidence | `lib/research/simulation.ts`, `app/actions/run-simulation.ts` |
 | Businesses for sale | searches marketplaces for businesses close to an idea, with a permission gate per marketplace; never evidence (ADR-0006) | `lib/listings/{sources,types}.ts`, `lib/listings/adapters/`, `app/actions/scan-listings.ts` |
-| Idea finding | reads public posts about a market into ranked problems with word-for-word quotes; relevance, themes, the quote check and the score are code; a run is never evidence. So far the pure rules and the storage | `lib/idea-finding/{types,plan,relevance,cluster,verify-quote,score}.ts`, `lib/db/idea-finding-queries.ts` |
+| Idea finding | reads public posts about a market into ranked problems with word-for-word quotes; relevance, themes, the quote check and the score are code; a run is never evidence. Off by default, and without a screen so far | `lib/idea-finding/run.ts`, `app/actions/idea-finding.ts`, `lib/db/idea-finding-queries.ts` |
 | Export | a pure plan of every file and byte, returned by a server action and downloaded file by file | `lib/export/handoff.ts`, `app/actions/build-handoff.ts`, `components/export/` |
 | Data | Drizzle schema, queries, migrations | `lib/db/schema.ts`, `lib/db/migrations/` |
 | API surface | tRPC routers, server actions, route handlers | `trpc/routers/_app.ts`, `app/actions/`, `app/api/` |
@@ -122,6 +122,19 @@ Decisions that are cheap to undo by accident. The hard-to-reverse ones are ADRs.
   unknown, limits Hacker News and GitHub to a few results per search. A weight never drops a source; the limit does
   leave results out and never silently: the researcher model, the log and the per-lane report all say how many and why
   (`apps/research/README.md`, "Ranking sources against the founder's buyer").
+
+**Idea finding** (`lib/idea-finding/`).
+- `run.ts::runIdeaFinding` is the order of the steps. The model, the embeddings, the sidecar, the clock and the waiting
+  are handed in, so it runs whole with fakes. It never throws. A failed step ends the run; a failed part of one (a
+  community, a search, a batch) is named in the result and the rest carries on.
+- The model reads posts and points at them by number. It never writes a link, a quote or a score that is shown as it is:
+  `verify-quote.ts` looks the words up in the post, and `score.ts` works out the number.
+- `harvest.ts` paces the Reddit archive, which is free and often down: one call at a time, a pause when it asks for one,
+  nothing after 150 seconds. "Nothing was found" and "it could not be read" are never the same sentence.
+- One run at a time for one user is held in the memory of one server process (`app/actions/idea-finding.ts::runOnce`).
+  Two processes would need a lock in the database.
+- Shared with businesses for sale: `lib/ai/{model-call,structured-call}.ts`, `lib/utils/time-limit.ts`,
+  `lib/credits/charge-spend.ts`.
 
 ## Where to add X
 

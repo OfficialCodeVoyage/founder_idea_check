@@ -63,6 +63,8 @@ One awaited server action runs all of it, as for listings: no stages, lease or p
   - those reads send a new optional `thread_id` (Reddit `link_id`, for a post its own id in the same `t3_` form; HN
     `story_id`; `DemandSignal.threadId`), and a request without these options sends none. An HN comment's link does not
     name its thread, so without it two comments in one thread would pass the two-thread rule.
+  - near-duplicates of different threads or people are merged only when their words are the same, so that two people with
+    one complaint are not counted once.
 - **Pace:** the archive is asked one call at a time, the engine waits out the lane's cool-down (20–60 s) and stops
   asking after 150 s; communities it did not reach are listed. The whole run ends within about five minutes.
 - **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 25 HN hits; the newest

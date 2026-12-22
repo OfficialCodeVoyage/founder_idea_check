@@ -267,9 +267,14 @@ HN comment's link does not name its story. It reaches the app as
 
 **Comments** (both sources) carry the words of the comment alone in `snippet`. The
 `title` is the story's on Hacker News and "Comment in r/name" on Reddit, so it is not
-the author's words, and near-duplicates are compared on the text alone
-(`app/main.py::_dedupe`). Hacker News still keeps at most three items per author in a
-call, so 25 hits can return fewer.
+the author's words, and near-duplicates are compared on the text alone. Hacker News
+still keeps at most three items per author in a call, so 25 hits can return fewer.
+
+**Near-duplicates** in a read that carries `thread_id` (`app/main.py::_dedupe`): two
+items from different threads, or from two known and different authors, are merged only
+when their words are the same once case and punctuation are ignored. Alike is enough
+only within one thread and, where authors are known, one author. A read without
+`thread_id` is compared as before.
 
 **The keyword-free read** (`recent: true`) asks once for at most `limit` (up to 100)
 items, newest first, within the request's `date_from`/`date_to` cut to the 365 days

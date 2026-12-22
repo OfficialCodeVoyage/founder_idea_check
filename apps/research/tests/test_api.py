@@ -782,3 +782,103 @@ class TestCommunitiesRoute:
         response = local_client(with_token).post("/v1/communities", json={"names": ["hotels"]})
         assert response.status_code == 401
         assert asked == []
+
+
+# ── WHOSE WORDS ARE MERGED AS NEAR-DUPLICATES. ───────────────────────────────
+
+#: Alike enough to be merged by similarity alone, and not the same words.
+_THREE_HOURS = "The night audit takes three hours every single shift."
+_TWO_HOURS = "The night audit takes two hours every single shift."
+
+
+def _reddit_post(post_id: str, title: str, text: str) -> dict:
+    return {"id": post_id, "title": title, "selftext": text, "subreddit": "hotels"}
+
+
+def _hn_story(story_id: str, title: str, author: str) -> dict:
+    return {"objectID": story_id, "title": title, "points": 9, "author": author}
+
+
+def _snippets(http, monkeypatch, source: str, options: dict, rows: list) -> list[str]:
+    module = arctic_shift if source == "arctic-shift" else hackernews
+    _upstream(monkeypatch, module, {"data" if source == "arctic-shift" else "hits": rows})
+    body = {**_market_body(options), "query": "night audit"}
+    return sorted(s["snippet"] for s in http.post(f"/v1/signals/{source}", json=body).json()["signals"])
+
+
+_APART = [
+    (
+        "arctic-shift",
+        _REDDIT_READ,
+        [_reddit_comment("a", _THREE_HOURS, "t3_one"), _reddit_comment("b", _TWO_HOURS, "t3_two")],
+    ),
+    (
+        "hackernews",
+        {"tags": "comment"},
+        [_hn_comment("1", _THREE_HOURS, "ann"), _hn_comment("2", _TWO_HOURS, "bob")],
+    ),
+    (
+        "hackernews",
+        {"tags": "comment"},
+        [_hn_comment("1", _THREE_HOURS, "ann", 5), _hn_comment("2", _TWO_HOURS, "ann", 6)],
+    ),
+    (
+        "arctic-shift",
+        {**_REDDIT_READ, "kind": "posts"},
+        [
+            _reddit_post("p1", "Night audit", _THREE_HOURS),
+            _reddit_post("p2", "Night audit", _TWO_HOURS),
+        ],
+    ),
+    (
+        "hackernews",
+        {"tags": "story"},
+        [_hn_story("1", _THREE_HOURS, "ann"), _hn_story("2", _TWO_HOURS, "bob")],
+    ),
+]
+_APART_IDS = ["reddit-two-threads", "hn-two-people", "hn-two-threads", "reddit-posts", "hn-stories"]
+
+
+class TestWhoseWordsAreMerged:
+    @pytest.mark.parametrize(("source", "options", "rows"), _APART, ids=_APART_IDS)
+    def test_alike_is_not_enough_across_threads_or_people(
+        self, market, monkeypatch, source, options, rows
+    ):
+        http, _ = market
+        assert len(_snippets(http, monkeypatch, source, options, rows)) == 2
+
+    def test_the_same_words_are_still_one_item_wherever_they_were_said(self, market, monkeypatch):
+        http, _ = market
+        repeats = [
+            _reddit_comment("a", _THREE_HOURS, "t3_one"),
+            _reddit_comment("b", _THREE_HOURS.upper(), "t3_two"),
+        ]
+        assert _snippets(http, monkeypatch, "arctic-shift", _REDDIT_READ, repeats) == [_THREE_HOURS]
+
+    @pytest.mark.parametrize(
+        ("source", "options", "rows"),
+        [
+            (  # one thread, authors never received
+                "arctic-shift",
+                _REDDIT_READ,
+                [_reddit_comment("a", _THREE_HOURS), _reddit_comment("b", _TWO_HOURS)],
+            ),
+            (  # one thread, one person
+                "hackernews",
+                {"tags": "comment"},
+                [_hn_comment("1", _THREE_HOURS, "ann"), _hn_comment("2", _TWO_HOURS, "ann")],
+            ),
+            (  # a read that names no thread is compared as before
+                "arctic-shift",
+                {"subreddits": ["hotels"]},
+                [
+                    _reddit_post("p1", "Night audit", _THREE_HOURS),
+                    _reddit_post("p2", "Night audit", _TWO_HOURS),
+                ],
+            ),
+        ],
+        ids=["same-thread-reddit", "same-thread-same-person", "no-thread-id"],
+    )
+    def test_alike_is_still_enough_otherwise(self, market, monkeypatch, source, options, rows):
+        http, _ = market
+        assert len(_snippets(http, monkeypatch, source, options, rows)) == 1

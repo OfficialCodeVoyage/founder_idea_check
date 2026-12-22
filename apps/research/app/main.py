@@ -382,19 +382,47 @@ def communities(request: CommunitiesRequest) -> dict:
     return {"ok": True, "source_id": "arctic-shift", "communities": answers}
 
 
-def _dedupe(items: list[SourceItem]) -> list[SourceItem]:
-    """`dedupe.dedupe_items`, comparing a comment by its body alone.
+#: The similarity at which `dedupe.dedupe_items` calls two items one (its default).
+_NEAR_DUPLICATE = 0.7
 
-    A comment's title is its thread's or its community's name, the same for every
-    comment there, and it outweighs a short body: two people who each wrote one
-    sentence would be merged into one. Other items are compared as they are.
+
+def _apart(one: SourceItem, other: SourceItem) -> bool:
+    """Two conversations or two people, so that being alike does not make them one."""
+    return bool(
+        (one.thread_id and other.thread_id and one.thread_id != other.thread_id)
+        or (one.author and other.author and one.author != other.author)
+    )
+
+
+def _dedupe(items: list[SourceItem]) -> list[SourceItem]:
+    """Near-duplicates out, the first of each kept.
+
+    A read that names no thread is compared as it always was
+    (`dedupe.dedupe_items`). One that does is evidence of who says what: a
+    comment is compared on its body alone (its title names the thread or the
+    community), and items from different threads or different people are one
+    only when their words are the same. "The night audit takes three hours" and
+    "... two hours" from two people are two people with the problem.
     """
-    compared = [
-        replace(item, title="", container=None, author=None) if item.title_is_context else item
-        for item in items
-    ]
-    kept = {id(item) for item in dedupe.dedupe_items(compared)}
-    return [item for item, seen in zip(items, compared, strict=True) if id(seen) in kept]
+    if not any(item.thread_id for item in items):
+        return dedupe.dedupe_items(items)
+
+    kept: list[tuple[SourceItem, str, Any]] = []
+    for item in items:
+        compared = (
+            replace(item, title="", container=None, author=None) if item.title_is_context else item
+        )
+        words = dedupe.normalize_text(f"{compared.title} {compared.body}")
+        # The vendored module's own prepared form, so "alike" means what it means there.
+        shape = dedupe._PreparedText(dedupe.item_text(compared))
+        if not any(
+            bool(words) and words == other_words
+            if _apart(item, other)
+            else dedupe.prepared_similarity(shape, other_shape) >= _NEAR_DUPLICATE
+            for other, other_words, other_shape in kept
+        ):
+            kept.append((item, words, shape))
+    return [item for item, _, _ in kept]
 
 
 def _pipeline(items: list[SourceItem], source: Any, request: SignalRequest) -> list[Candidate]:

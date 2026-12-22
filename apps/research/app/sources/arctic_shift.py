@@ -595,8 +595,9 @@ def parse_comments(payload: Any, prepared: PreparedQuery, url: str) -> list[Sour
 
     A comment has no title of its own, so it is named for its community, and its
     relevance and snippet come from its body alone, without the lines it quotes.
-    One with no words of its own, or whose words were taken down, is left out. Rows of which not one has the fields a permalink needs are
-    a changed shape, not an empty community.
+    One with no words of its own, or whose words were taken down, is left out.
+    Rows of which not one has the fields a permalink needs are a changed shape,
+    not an empty community.
     """
     rows = _rows(payload, url)
     items: list[SourceItem] = []
@@ -1131,7 +1132,8 @@ class ArcticShiftSource:
         cooldown: _Cooldown,
     ) -> list[SourceItem]:
         """One request: the newest `kind` of one community. No keyword, never
-        repeated, under the same limiter and pause as a search."""
+        repeated, under the same limiter and pause as a search. A failure while
+        the lane is paused says for how long."""
         url = build_recent_url(
             subreddit=subreddit,
             kind=kind,
@@ -1139,9 +1141,14 @@ class ArcticShiftSource:
             date_to=query.date_to,
             limit=query.limit,
         )
+
+        def with_pause(failure: SourceError) -> SourceError:
+            failure.lane_pause = cooldown.remaining(clock()) or None
+            return failure
+
         left = cooldown.remaining(clock())
         if left > 0:
-            raise _paused(cooldown.reason, left)
+            raise with_pause(_paused(cooldown.reason, left))
 
         prepared = PreparedQuery(query.query)
         try:
@@ -1154,18 +1161,15 @@ class ArcticShiftSource:
                 else parse_comments(payload, prepared, url)
             )
         except _LaneOutOfTime:
-            raise _recent_failure(
-                subreddit,
-                kind,
-                SourceRateLimited(
-                    f"this lane's {_LANE_WALL_TIME_SECONDS:.0f} s limit ran out before the "
-                    "archive could be asked"
-                ),
-            ) from None
+            unasked = SourceRateLimited(
+                f"this lane's {_LANE_WALL_TIME_SECONDS:.0f} s limit ran out before the "
+                "archive could be asked"
+            )
+            raise with_pause(_recent_failure(subreddit, kind, unasked)) from None
         except SourceError as error:
             failed = _as_timeout(error)
             _pause_if_asked(failed, cooldown, clock())
-            raise _recent_failure(subreddit, kind, failed) from error
+            raise with_pause(_recent_failure(subreddit, kind, failed)) from error
 
         for index, item in enumerate(found, start=1):
             item.item_id = f"A{index}"

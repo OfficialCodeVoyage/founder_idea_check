@@ -12,7 +12,7 @@ import importlib
 import pytest
 from fastapi.testclient import TestClient
 
-from app.errors import SourceBlocked, SourceUnavailable
+from app.errors import SourceBlocked, SourceRateLimited, SourceTimeout, SourceUnavailable
 from app.sources import arctic_shift, hackernews
 
 
@@ -882,3 +882,52 @@ class TestWhoseWordsAreMerged:
     def test_alike_is_still_enough_otherwise(self, market, monkeypatch, source, options, rows):
         http, _ = market
         assert len(_snippets(http, monkeypatch, source, options, rows)) == 1
+
+
+# ── HOW LONG A PAUSED LANE IS PAUSED: `retry_after_seconds`. ─────────────────
+
+
+def _rate_limited(seconds: float) -> SourceRateLimited:
+    error = SourceRateLimited("HTTP 429")
+    error.status, error.retry_after = 429, seconds
+    return error
+
+
+class TestRetryAfterSeconds:
+    @staticmethod
+    def _post(http, options):
+        return http.post("/v1/signals/arctic-shift", json=_market_body(options)).json()
+
+    @pytest.mark.parametrize(
+        ("answer", "seconds"),
+        [(_rate_limited(45.0), 45), (_rate_limited(900.0), 60), (SourceTimeout("hung"), 20)],
+        ids=["429", "429-capped", "timeout"],
+    )
+    def test_says_how_long_the_lane_stays_paused(self, market, monkeypatch, answer, seconds):
+        http, _ = market
+        asked = _upstream(monkeypatch, arctic_shift, answer)
+        first = self._post(http, _REDDIT_READ)
+        assert (first["ok"], first["retry_after_seconds"]) == (False, seconds)
+        # The next read is refused without asking, and says what is left of it.
+        second = self._post(http, _REDDIT_READ)
+        assert 0 < second["retry_after_seconds"] <= seconds
+        assert len(asked) == 1
+
+    def test_is_absent_from_a_failure_with_no_pause(self, market, monkeypatch):
+        http, _ = market
+        _upstream(monkeypatch, arctic_shift, SourceUnavailable("HTTP 500"))
+        payload = self._post(http, _REDDIT_READ)
+        assert payload["ok"] is False
+        assert "retry_after_seconds" not in payload
+
+    def test_is_absent_from_a_keyword_search_and_a_refusal_even_while_paused(
+        self, market, monkeypatch
+    ):
+        http, _ = market
+        _upstream(monkeypatch, arctic_shift, _rate_limited(45.0))
+        assert self._post(http, _REDDIT_READ)["retry_after_seconds"] == 45
+        search = self._post(http, {"subreddits": ["hotels"]})
+        refused = self._post(http, {**_REDDIT_READ, "kind": "replies"})
+        assert search["ok"] is False and refused["ok"] is False
+        assert "retry_after_seconds" not in search
+        assert "retry_after_seconds" not in refused

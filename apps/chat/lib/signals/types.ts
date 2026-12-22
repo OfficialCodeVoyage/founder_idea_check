@@ -102,6 +102,11 @@ export type SignalFailure = {
   sourceId: SignalSourceId;
   /** Written for a human operator, and it must name the actual cause. */
   detail: string;
+  /**
+   * How long the sidecar is leaving this source alone. Sent only by the
+   * keyword-free reads, and only while such a pause is running.
+   */
+  retryAfterSeconds?: number;
 };
 
 /**

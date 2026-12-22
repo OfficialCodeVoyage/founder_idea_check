@@ -42,6 +42,11 @@ class SourceError(Exception):
     #: URL can contain any word a query had. It never reaches the wire.
     body: str | None = None
 
+    #: Seconds this sidecar's own pause on the source still has to run, on the
+    #: reads that report it. `main.py` sends it as `retry_after_seconds`. Not
+    #: `retry_after`, which is what the host asked for, before any cap.
+    lane_pause: float | None = None
+
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
         self.detail = detail

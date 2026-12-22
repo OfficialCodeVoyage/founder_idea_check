@@ -297,7 +297,10 @@ was nothing.
 For this read and the community check, **every way of running out of time** ends the
 asking and starts the twenty-second pause: the archive's two wordings ("Timeout. Maybe
 slow down a bit" and "Query timed out", under any status or inside a 200) and a request
-it never answered. The keyword search still pauses only for the first wording, as a 422
+it never answered. A failure of the keyword-free read while the lane is paused carries
+**`retry_after_seconds`** (whole seconds, at most sixty), read by the app as
+`SignalFailure.retryAfterSeconds`; no other reply has it, so a community check's caller
+learns the wait from its next read, which is refused without asking. The keyword search still pauses only for the first wording, as a 422
 or inside a 200 (`.planning/DEFERRED-BY-BLOCKER.md`, SWEEP-F58 and F59).
 
 The keyword search **refuses** a query with no subreddits, on purpose: Arctic Shift's

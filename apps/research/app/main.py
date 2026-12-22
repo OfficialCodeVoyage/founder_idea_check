@@ -7,6 +7,9 @@ are written and tested against it:
     <- {"ok": true,  "source_id": "...", "signals": [...]}
      | {"ok": false, "source_id": "...", "kind": "...", "detail": "..."}
 
+A failure of a keyword-free read while its source is paused also carries
+`retry_after_seconds`.
+
 A signal may carry `thread_id`, only when the request's options asked for a read
 that names threads. A second route says which proposed subreddits are real (the
 app does not call it yet):
@@ -32,6 +35,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 from dataclasses import replace
 from typing import Any
 
@@ -277,8 +281,12 @@ class SimulationRequest(BaseModel):
         return personas
 
 
-def _failure(source_id: str, kind: str, detail: str) -> dict:
-    return {"ok": False, "source_id": source_id, "kind": kind, "detail": detail}
+def _failure(source_id: str, kind: str, detail: str, *, pause: float | None = None) -> dict:
+    reply = {"ok": False, "source_id": source_id, "kind": kind, "detail": detail}
+    if pause:
+        # Whole seconds, rounded up: a caller that waits this long is not early.
+        reply["retry_after_seconds"] = math.ceil(round(pause, 3))
+    return reply
 
 
 @app.get("/v1/health")
@@ -340,7 +348,7 @@ def fetch_signals(source_id: str, request: SignalRequest) -> dict:
     try:
         items = source.fetch(query)
     except SourceError as error:
-        return _failure(source_id, error.kind, error.detail)
+        return _failure(source_id, error.kind, error.detail, pause=error.lane_pause)
     except Exception as error:
         # An adapter that raises something other than a SourceError has violated
         # its contract. Reported as `schema-drift` rather than `unavailable`

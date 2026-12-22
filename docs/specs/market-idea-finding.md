@@ -112,8 +112,10 @@ stored and shown quote is not the cited words but the sentence or sentences they
   Never quotable: a line that starts with ">", the sidecar's "Post in r/…" title, and a signal with no thread, no web url
   or another source.
 - **The sentence:** `Intl.Segmenter` sentences. A line break ends one, unless the line has no end mark and the next goes
-  on in lower case or in a script with no case. A full stop after "Mr.", "St.", "vs.", a single letter and the like ends
-  none. In a snippet at the sidecar's 500-character cut the last, unfinished sentence is unusable, and only that one.
+  on in lower case or in a script with no case. A full stop before a lower-case letter ends one too, which the segmenter
+  alone does not do, so that a post typed with no capitals can be quoted; not after a number or an ellipsis. A full stop
+  after "Mr.", "St.", "vs.", "mgr.", a single letter and the like ends none. In a snippet at the sidecar's 500-character
+  cut the last, unfinished sentence is unusable, and only that one.
 - **Length:** the sentences must be 20–300 chars as well. Longer is dropped, never cut.
 
 A failing quote is dropped, never repaired; a candidate left with fewer than 3 is dropped and counted in `thinReason`.

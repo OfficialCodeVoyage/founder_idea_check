@@ -52,12 +52,19 @@ const LINKS = /https?:\/\/\S+/g;
 const SOFT_WRAP =
   /(?<![.!?。！？\s])[^\S\r\n]*\r?\n(?=[^\S\r\n]*[\p{Ll}\p{Lo}])/gu;
 /**
- * A full stop the segmenter takes for the end of a sentence when a capital
- * follows: "Mr.", "St.", "the U.S. Army". Joining two sentences shows more;
- * splitting one can hide its "not".
+ * A full stop before a lower-case letter, which ends a sentence for somebody who
+ * types no capitals. The segmenter goes on through it (it does end one at "!"
+ * and "?"), and such a post would be one sentence, too long to quote. Not after
+ * a number, which may count a list or a day, nor after an ellipsis, a pause.
+ */
+const LOWER_CASE_STOP = /(?<![.…\p{N}\s])\.[^\S\r\n]+(?=\p{Ll})/gu;
+/**
+ * A full stop that ends no sentence, whatever follows: "Mr.", "St.", "the U.S.
+ * Army", "the mgr. on duty". Joining two sentences shows more; splitting one
+ * can hide its "not".
  */
 const ABBREVIATION =
-  /(?<![\p{L}\p{M}])(?:\p{L}|Mr|Mrs|Ms|Dr|Prof|St|Mt|vs|etc|approx)\.[^\S\r\n]*$/iu;
+  /(?<![\p{L}\p{M}])(?:\p{L}|Mr|Mrs|Ms|Dr|Prof|St|Mt|vs|etc|approx|appt|avg|dept|excl|hrs?|incl|mgr|mins?|rm)\.[^\S\r\n]*/giu;
 
 // A named locale, so the same text splits the same way on every machine.
 const WORD_SEGMENTS = new Intl.Segmenter("en", { granularity: "word" });
@@ -69,15 +76,20 @@ const SENTENCE_SEGMENTS = new Intl.Segmenter("en", {
 function sentenceStarts(text: string): number[] {
   // Spaces in place of a soft wrap, so every index still points into `text`.
   const unwrapped = text.replace(SOFT_WRAP, (wrap) => " ".repeat(wrap.length));
-  const starts: number[] = [];
-  let before = "";
-  for (const { index, segment } of SENTENCE_SEGMENTS.segment(unwrapped)) {
-    if (!ABBREVIATION.test(before)) {
-      starts.push(index);
-    }
-    before = segment;
-  }
-  return starts;
+  const starts = [
+    ...Array.from(SENTENCE_SEGMENTS.segment(unwrapped), ({ index }) => index),
+    ...Array.from(
+      unwrapped.matchAll(LOWER_CASE_STOP),
+      (stop) => stop.index + stop[0].length
+    ),
+  ];
+  const held = new Set(
+    Array.from(
+      unwrapped.matchAll(ABBREVIATION),
+      (stop) => stop.index + stop[0].length
+    )
+  );
+  return starts.filter((start) => !held.has(start)).toSorted((a, b) => a - b);
 }
 
 /**

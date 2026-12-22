@@ -449,28 +449,136 @@ describe("a step that fails", () => {
 });
 
 describe("the Reddit archive", () => {
-  it("waits as long as it is told, then asks again for what was refused", async () => {
+  const ONLY_REDDIT: IdeaFindingInput = {
+    ...INPUT,
+    sources: {
+      ...INPUT.sources,
+      mode: { ...INPUT.sources.mode, operatorEnabled: ["arctic-shift"] },
+    },
+  };
+
+  it("waits as long as it is told, then goes on with the next read", async () => {
     const { answer, archiveReads, deps, waits } = world();
     answer.mockImplementationOnce(() => refused("arctic-shift", 20));
-    const { result } = await finished(deps, {
-      ...INPUT,
-      sources: {
-        ...INPUT.sources,
-        mode: { ...INPUT.sources.mode, operatorEnabled: ["arctic-shift"] },
-      },
-    });
+    const { result } = await finished(deps, ONLY_REDDIT);
 
     expect(waits).toEqual([20_000]);
     expect(
       archiveReads().map(
         ({ query }) => query.sourceOptions?.["arctic-shift"]?.kind
       )
-    ).toEqual(["posts", "posts", "comments"]);
+    ).toEqual(["posts", "comments"]);
     expect(result.communities[0].outcome).toEqual({
       kind: "read",
-      note: null,
+      note: "Its posts could not be read. arctic-shift gave an error.",
       signals: 4,
     });
+  });
+
+  it("does not let one community that hangs take the others' time", async () => {
+    const { answer, archiveReads, deps, pass } = world({
+      planCall: plan(["hanging", "hotels", "innkeepers"]),
+    });
+    answer.mockImplementation((sourceId, query) => {
+      const options = query.sourceOptions?.["arctic-shift"];
+      if (String(options?.subreddits) === "hanging") {
+        pass(20_000);
+        return refused(sourceId, 20);
+      }
+      return answered(sourceId, auditPosts(1, 3));
+    });
+    const { result } = await finished(deps, ONLY_REDDIT);
+    expect(archiveReads()).toHaveLength(6);
+    expect(result.communities.map(({ outcome }) => outcome.kind)).toEqual([
+      "failed",
+      "read",
+      "read",
+    ]);
+  });
+
+  it("goes on at once after a read that the archive rejected", async () => {
+    const { answer, archiveReads, deps, waits } = world({
+      planCall: plan(["hotels", "nightaudit"]),
+    });
+    answer.mockImplementation((sourceId, query) =>
+      query.sourceOptions?.["arctic-shift"]?.kind === "comments"
+        ? {
+            failure: { detail: "HTTP 400.", kind: "schema-drift", sourceId },
+            ok: false,
+          }
+        : answered(sourceId, auditPosts(1, 3))
+    );
+    const { result } = await finished(deps, ONLY_REDDIT);
+    expect(waits).toEqual([]);
+    expect(archiveReads()).toHaveLength(4);
+    for (const { outcome } of result.communities) {
+      expect(outcome).toEqual({
+        kind: "read",
+        note: "Its comments could not be read. HTTP 400.",
+        signals: 3,
+      });
+    }
+  });
+
+  it("checks the names that a slow answer left out once more, after the pause", async () => {
+    const unanswered = (name: string): CommunityAnswer => ({
+      ...kept(name),
+      reason: "not asked",
+      status: "unanswered",
+      subscribers: null,
+    });
+    const { deps, waits } = world({
+      planCall: plan(["hotels", "nightaudit", "innkeepers"]),
+    });
+    deps.checkCommunities
+      .mockResolvedValueOnce({
+        communities: [
+          unanswered("hotels"),
+          unanswered("nightaudit"),
+          kept("innkeepers"),
+        ],
+        ok: true,
+        retryAfterSeconds: 20,
+      })
+      .mockResolvedValueOnce({
+        communities: [kept("hotels"), unanswered("nightaudit")],
+        ok: true,
+        retryAfterSeconds: 15,
+      });
+    const { result } = await finished(deps, ONLY_REDDIT);
+
+    expect(deps.checkCommunities.mock.calls.map(([names]) => names)).toEqual([
+      ["hotels", "nightaudit", "innkeepers"],
+      // The slow one last, so that it cannot hold up the other twice.
+      ["nightaudit", "hotels"],
+    ]);
+    // The second pause is waited out before the first read.
+    expect(waits).toEqual([20_000, 15_000]);
+    expect(result.communities.map(({ outcome }) => outcome.kind)).toEqual([
+      "read",
+      "unanswered",
+      "read",
+    ]);
+  });
+
+  it("does not check a name again when the archive is not paused", async () => {
+    const { deps, waits } = world({ planCall: plan(["hotels", "rejected"]) });
+    deps.checkCommunities.mockResolvedValue({
+      communities: [
+        kept("hotels"),
+        {
+          ...kept("rejected"),
+          reason: "the archive rejected the request",
+          status: "unanswered",
+          subscribers: null,
+        },
+      ],
+      ok: true,
+    });
+    const { result } = await finished(deps, ONLY_REDDIT);
+    expect(deps.checkCommunities).toHaveBeenCalledTimes(1);
+    expect(waits).toEqual([]);
+    expect(result.communities[1].outcome.kind).toBe("unanswered");
   });
 
   it("waits 60 s when it is not told, and stops when the time is over", async () => {

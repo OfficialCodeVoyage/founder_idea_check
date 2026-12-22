@@ -128,27 +128,28 @@ type Reader = {
  * next read, or null to ask it nothing more. A pause that would outlast the time
  * for reading is not waited out: nothing could be asked after it.
  *
- * ONE READ IS ASKED TWICE: the one that failed while the source was paused
- * (`retryAfterSeconds`). It may never have been sent, because the pause can have
- * started before it, in the check of the communities, and what is lost then is
- * the best community's posts.
+ * NO READ IS ASKED TWICE. One that hangs would hang again, and the time it takes
+ * is the other communities'.
  */
 async function readInTurn({
   descriptor,
   reads,
   reader,
   pauseAfter,
+  firstPauseMs = 0,
 }: {
   descriptor: ProviderDescriptor;
   reads: readonly Read[];
   reader: Reader;
+  /** A pause that was already running before the first read. */
+  firstPauseMs?: number;
   pauseAfter: (failure: SignalFailure, failuresInARow: number) => number | null;
 }): Promise<ReadOutcome[]> {
   let stopped: string | null = null;
-  let pauseMs = 0;
+  let pauseMs = firstPauseMs;
   let failuresInARow = 0;
 
-  const askOnce = async (read: Read): Promise<ReadOutcome> => {
+  const askFor = async (read: Read): Promise<ReadOutcome> => {
     if (stopped === null && pauseMs >= reader.msLeft()) {
       stopped = OUT_OF_TIME;
     }
@@ -176,12 +177,7 @@ async function readInTurn({
 
   const outcomes: ReadOutcome[] = [];
   for (const read of reads) {
-    let outcome = await askOnce(read);
-    if (outcome.state === "failed" && outcome.failure.retryAfterSeconds) {
-      const again = await askOnce(read);
-      outcome = again.state === "not-reached" ? outcome : again;
-    }
-    outcomes.push(outcome);
+    outcomes.push(await askFor(read));
   }
   return outcomes;
 }
@@ -194,7 +190,8 @@ function pauseArchive(failure: SignalFailure): number | null {
   if (REFUSED_FOR_GOOD.has(failure.kind)) {
     return null;
   }
-  // An answer nobody could read says nothing about the archive's load.
+  // A request it rejected, or an answer nobody could read, says nothing about its
+  // load: the next read is another request and may well be answered.
   return failure.kind === "schema-drift" ? 0 : DEFAULT_PAUSE_SECONDS * 1000;
 }
 
@@ -329,6 +326,66 @@ async function checkCommunities({
   }
 }
 
+type CheckedNames = {
+  ok: true;
+  answers: ReadonlyMap<string, CommunityAnswer>;
+  /** How long the archive has still to be left alone. */
+  pauseMs: number;
+};
+
+/**
+ * Checks the proposed names, and once more those left unanswered by a pause.
+ *
+ * One slow answer pauses the archive and ends the sidecar's check, with every
+ * name after it unanswered, so a single check could lose all of Reddit to one
+ * name. A reply that names no pause is not asked about again: what is unanswered
+ * there was rejected or not said, which a second time will not change.
+ */
+async function checkNames({
+  names,
+  reader,
+  ...asked
+}: {
+  deps: ReadingDeps;
+  reader: Reader;
+  names: readonly string[];
+  graceMs: number;
+}): Promise<CheckedNames | Extract<CommunityCheckOutcome, { ok: false }>> {
+  const first = await checkCommunities({ ...asked, names, reader });
+  if (!first.ok) {
+    return first;
+  }
+  const answers = new Map(first.communities.map((one) => [one.name, one]));
+  const pauseMs = (first.retryAfterSeconds ?? 0) * 1000;
+  const kept = first.communities.filter(({ status }) => status === "kept");
+  const unanswered = names.filter(
+    (name) => (answers.get(name)?.status ?? "unanswered") === "unanswered"
+  );
+  if (
+    pauseMs <= 0 ||
+    pauseMs >= reader.msLeft() ||
+    unanswered.length === 0 ||
+    // Enough for the run. More names would not be read.
+    kept.length >= MAX_COMMUNITIES
+  ) {
+    return { ok: true, answers, pauseMs };
+  }
+
+  await reader.wait(pauseMs);
+  const second = await checkCommunities({
+    ...asked,
+    // The slow name stands before those it kept from being asked. Asked first
+    // again, it could cost them the second check as well.
+    names: unanswered.toReversed(),
+    reader,
+  });
+  for (const answer of second.ok ? second.communities : []) {
+    answers.set(answer.name, answer);
+  }
+  const { retryAfterSeconds = 0 } = second.ok ? second : second.failure;
+  return { ok: true, answers, pauseMs: retryAfterSeconds * 1000 };
+}
+
 /** The Reddit archive: check the proposed names, then read the first real ones. */
 async function readArchive({
   deps,
@@ -352,7 +409,7 @@ async function readArchive({
     };
   }
 
-  const check = await checkCommunities({
+  const check = await checkNames({
     deps,
     graceMs,
     names: plan.subreddits,
@@ -368,11 +425,12 @@ async function readArchive({
     };
   }
 
-  const answers = new Map(check.communities.map((one) => [one.name, one]));
+  const { answers } = check;
   const isKept = (name: string) => answers.get(name)?.status === "kept";
   const toRead = plan.subreddits.filter(isKept).slice(0, MAX_COMMUNITIES);
   const outcomes = await readInTurn({
     descriptor: ARCTIC_SHIFT,
+    firstPauseMs: check.pauseMs,
     pauseAfter: pauseArchive,
     reader,
     reads: toRead.flatMap((community) =>

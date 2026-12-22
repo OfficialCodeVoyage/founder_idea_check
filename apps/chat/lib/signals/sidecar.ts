@@ -73,6 +73,8 @@ const CommunitiesResponseSchema = z.union([
     ok: z.literal(true),
     source_id: z.string(),
     communities: z.array(CommunityAnswerSchema),
+    /** Sent while the lane is paused, as on a failed read. */
+    retry_after_seconds: z.number().optional(),
   }),
   SidecarFailureSchema,
 ]);
@@ -81,7 +83,12 @@ export type CommunityAnswer = z.infer<typeof CommunityAnswerSchema>;
 
 /** The answers, or why nothing was checked. Never an empty list for a fault. */
 export type CommunityCheckOutcome =
-  | { ok: true; communities: CommunityAnswer[] }
+  | {
+      ok: true;
+      communities: CommunityAnswer[];
+      /** How long the archive is to be left alone before anything else is asked. */
+      retryAfterSeconds?: number;
+    }
   | { ok: false; failure: SignalFailure };
 
 const KNOWN_FAILURE_KINDS: readonly SignalFailureKind[] = [
@@ -417,13 +424,19 @@ export function createSidecarCommunityCheck(config: SidecarConfig) {
         "The research sidecar answered the community check with a body that did not match the contract."
       );
     }
-    return parsed.data.ok
-      ? { ok: true, communities: parsed.data.communities }
-      : failure(
-          ARCTIC_SHIFT.id,
-          normalizeFailureKind(parsed.data.kind),
-          parsed.data.detail,
-          parsed.data.retry_after_seconds
-        );
+    const { retry_after_seconds: retryAfterSeconds } = parsed.data;
+    if (!parsed.data.ok) {
+      return failure(
+        ARCTIC_SHIFT.id,
+        normalizeFailureKind(parsed.data.kind),
+        parsed.data.detail,
+        retryAfterSeconds
+      );
+    }
+    return {
+      ok: true,
+      communities: parsed.data.communities,
+      ...(retryAfterSeconds ? { retryAfterSeconds } : {}),
+    };
   };
 }

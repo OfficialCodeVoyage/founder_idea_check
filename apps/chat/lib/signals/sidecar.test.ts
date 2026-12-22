@@ -340,6 +340,19 @@ describe("createSidecarCommunityCheck", () => {
       )
     );
     expect(await run(["hotels"])).toEqual({ communities, ok: true });
+    fetchImpl.mockResolvedValueOnce(
+      jsonResponse({
+        communities,
+        ok: true,
+        retry_after_seconds: 20,
+        source_id: "arctic-shift",
+      })
+    );
+    expect(await run(["hotels"])).toEqual({
+      communities,
+      ok: true,
+      retryAfterSeconds: 20,
+    });
 
     const [url, init] = fetchImpl.mock.calls[0];
     expect(url).toBe("http://sidecar.test/v1/communities");

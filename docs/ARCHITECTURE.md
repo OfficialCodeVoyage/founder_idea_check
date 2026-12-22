@@ -21,6 +21,7 @@ exported as a folder of documents a coding agent can start from (PRD, planning, 
 | Signals | asks the sidecar, lane by lane, for demand signals; permission gate per source | `lib/signals/{provider,providers,sidecar,audience}.ts` |
 | Deep research | multi-step web research tool (from ChatJS) that also searches through the sidecar | `tools/platform/deep-research/` |
 | Simulation | persona reactions to a pitch (OASIS, in the sidecar); a hypothesis generator, never evidence | `lib/research/simulation.ts`, `app/actions/run-simulation.ts` |
+| Businesses for sale | searches marketplaces for businesses close to an idea, with a permission gate per marketplace; never evidence (ADR-0006) | `lib/listings/{sources,types}.ts`, `lib/listings/adapters/`, `app/actions/scan-listings.ts` |
 | Export | a pure plan of every file and byte, returned by a server action and downloaded file by file | `lib/export/handoff.ts`, `app/actions/build-handoff.ts`, `components/export/` |
 | Data | Drizzle schema, queries, migrations | `lib/db/schema.ts`, `lib/db/migrations/` |
 | API surface | tRPC routers, server actions, route handlers | `trpc/routers/_app.ts`, `app/actions/`, `app/api/` |

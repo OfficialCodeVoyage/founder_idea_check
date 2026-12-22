@@ -128,6 +128,7 @@ export const CALL_EFFORT = {
   title: "low",
   followups: "low",
   research: "low",
+  listings: "low",
 } as const satisfies Record<string, AnthropicEffort>;
 
 /**

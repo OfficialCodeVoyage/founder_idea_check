@@ -13,7 +13,7 @@ app calls Anthropic for every answer, and OpenAI for the fact embeddings and the
 | Bun 1.3.14 or newer | `bun --version` | The repo pins `packageManager: bun@1.3.14`. npm and pnpm refuse to install it. |
 | Node.js 22 or newer | `node --version` | Next.js runs on 20.9, but the file-storage library (files-sdk) needs 22. |
 | Docker with Compose v2 | `docker compose version` | Postgres, Redis and the research service run in containers. |
-| An Anthropic API key | | On an account with billing enabled. Runs the chat, the gate's judge, extraction, titles and research. |
+| An Anthropic API key | | On an account with billing enabled. Runs the chat, the gate's judge, extraction, titles, research and searches for businesses for sale. |
 | An OpenAI API key | | On an account with billing enabled. Runs the fact embeddings and the persona simulation. |
 | macOS, Linux or WSL 2 | | The scripts are written for bash. |
 
@@ -144,20 +144,25 @@ sign-in, create an OAuth app, put `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET` in `
    becomes **BLOCKED**, **THIN** or **READY**. The verdict card at the foot of the conversation lists what is missing
    and asks the next question. When the only thing missing is fieldwork you have not done yet, it asks how you will
    collect it, not for numbers.
-4. Inside a project the sidebar adds four screens:
+4. Inside a project the sidebar adds five screens:
    - **Phases**: the eight phases, their exit criteria, and every refusal the gate has given you.
    - **Facts**: what the app has recorded, with its confidence and who asserted it. You can correct a value, delete a
      fact, or add one the current phase records, for example after interviews you ran offline. Facts you correct or
      add are marked as yours. Adding one does not advance the phase.
    - **Canvas**: facts, persona and the tasks that would unblock the current phase.
    - **Simulation**: persona reactions to a pitch. This needs the heavy research build; see [README-DEV.md](README-DEV.md).
+   - **For sale**: businesses for sale that are close to the idea, from marketplaces that allow it. A listing is a
+     seller's advertisement and never counts as evidence. "Businesses for sale" in the main menu is the same search
+     without a project. More marketplaces can be switched on: see
+     [README-DEV.md](README-DEV.md#businesses-for-sale).
 5. **Export repo**, in the strip, opens a dialog that previews every generated file and lets you download them one at a
    time. It works from the first fact on, and says in writing what is missing.
 
 ## 8. Check what it has spent
 
 The app records an estimate of what each account has spent as a number in your local database, in cents. A new user
-starts at 50, and every turn, title, gate check and simulation subtracts its estimated cost. It is a meter, never a
+starts at 50, and every turn, title, gate check, simulation and search for businesses for sale subtracts its estimated
+cost. It is a meter, never a
 limit: nothing stops when it reaches zero, it simply goes negative, and the app does not show it. A user's row
 appears with their first charge. To read it:
 
@@ -184,7 +189,8 @@ in [`apps/research/README.md`](apps/research/README.md).
 
 The app boots, you can sign in, create projects and browse every screen, and `bun run verify` and
 `bun run test:unit` run with every AI variable unset. Anything that calls a model needs the key: sending a message, the
-gate's judge, fact extraction, titles, follow-up suggestions and research.
+gate's judge, fact extraction, titles, follow-up suggestions and research. A search for businesses for sale still runs
+without it, matched by words only, and says so.
 
 ## Stop, restart, reset
 

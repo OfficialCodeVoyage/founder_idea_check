@@ -42,6 +42,12 @@ author names.
 **Simulated customers.** A persona can be put in front of your pitch and asked to react. That is a way to generate
 hypotheses. It never counts as evidence.
 
+**Businesses for sale.** Before you build, see whether you could buy instead. Describe an idea, from the main menu or
+inside a project, and the app searches marketplaces for businesses close to it, within a highest price and a lowest
+yearly profit if you set them. Empire Flippers and SideProjectors need no setup, TrustMRR and Acquire.com need your own
+key, and Flippa is off unless you switch it on (see [`README-DEV.md`](README-DEV.md#businesses-for-sale)). A listing is
+a seller's advertisement: it never counts as evidence.
+
 **Export.** At any point after the first fact, you can open the export dialog, read every file in it and download them
 one at a time: a product requirements document, a roadmap, the facts with who asserted each, open questions, a note
 per phase, the persona, and a `CLAUDE.md` and `AGENTS.md` for the coding agent. Together they are a documentation
@@ -71,7 +77,7 @@ what comes back as leads to follow up, not as proof. The sources, their defaults
 
 You need [Bun](https://bun.sh) 1.3.14 or newer, Node.js 22 or newer, Docker with Compose v2, and two API keys, each on
 an account with billing enabled: an [Anthropic API key](https://platform.claude.com/settings/keys) for the chat, the
-gate's judge, fact extraction, titles and research, and an [OpenAI API key](https://platform.openai.com/api-keys) for
+gate's judge, fact extraction, titles, research and listing searches, and an [OpenAI API key](https://platform.openai.com/api-keys) for
 the fact embeddings and the research service's persona simulation. The scripts are written for bash, so use macOS or
 Linux, or WSL 2 on Windows.
 
@@ -101,10 +107,11 @@ signing out and other authenticated form posts fail with a 403.
 
 ## What it costs and what leaves your machine
 
-- Every chat turn, the gate's judge, fact extraction, titles and research call Anthropic with your key, and the fact
+- Every chat turn, the gate's judge, fact extraction, titles, research and listing searches call Anthropic with your
+  key, and the fact
   embeddings and the persona simulation call OpenAI with yours, so you pay both directly. The chat uses
-  `claude-sonnet-5-5`, the gate's judge `claude-opus-5-5`, titles and fact extraction `claude-haiku-5-5`, and research
-  uses Haiku and Sonnet.
+  `claude-sonnet-5-5`, the gate's judge `claude-opus-5-5`, titles, fact extraction and listing searches
+  `claude-haiku-5-5`, and research uses Haiku and Sonnet.
 - The app records an estimate of what each account has spent, in cents, in your local database (`UserCredit.credits`,
   which starts at 50). It is a meter, never a limit: nothing stops when it reaches zero, and the app shows no balance.
   Your Anthropic and OpenAI accounts are the real bill.
@@ -114,8 +121,8 @@ signing out and other authenticated form posts fail with a 403.
   own message and rate limits.
 - Your projects, chats and facts live in the Postgres container on your machine. What leaves it: your messages and
   facts go to Anthropic to produce answers, facts go to OpenAI to be embedded (and to simulate personas when you run a
-  simulation), and research queries go from your machine to the public sources you have enabled. The app sends no
-  analytics and no telemetry.
+  simulation), research queries go from your machine to the public sources you have enabled, and listing searches go
+  to the marketplaces that are switched on. The app sends no analytics and no telemetry.
 
 ## More
 

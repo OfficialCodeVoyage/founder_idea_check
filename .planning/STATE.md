@@ -1,13 +1,18 @@
 # Project State
-_Last updated: 2026-11-12 (`main`)_
+_Last updated: 2026-12-21 (`feat/listings-261221`)_
 
 <!-- This file is public. Nothing private goes here: no personal data, no local paths, no secrets. -->
 
 ## Current focus
 - Branch: `main`. IdeaGate (formerly Founder Idea Check) was released publicly on 2026-11-12. Every change now lands through a
   squash-merged pull request with a green `ci-success`.
-- Next: 1) the open Dependabot updates 2) the market idea-finding spec (`docs/specs/`), then build it.
-- Waiting on owner: nothing.
+- In flight: businesses for sale (`feat/listings-261221`). An idea is matched with businesses on five marketplaces; the
+  rules are in `docs/ADR/0006-businesses-for-sale-sources.md`. TrustMRR, Acquire.com and Flippa are built from their
+  documentation and have not answered a real request yet: that needs a key for each.
+- Next: 1) the market idea-finding spec (`docs/specs/`): update it for the Claude models and the removed balance, then
+  build it 2) the open Dependabot updates.
+- Waiting on owner: a TrustMRR key, to try that marketplace for real; TrustMRR's written permission before its listings
+  may reach a model or a hosted copy.
 - Setup progress and the mapping table: `.planning/agent-setup.md`.
 
 ## Roadmap (next 3–5 items)
@@ -17,6 +22,9 @@ _Last updated: 2026-11-12 (`main`)_
 - Diagnose what freezes a tool-input stream mid-document (today it is loud and recoverable, not explained).
 
 ## Decisions in flight
+- 2026-12-21 — Marketplaces are read only through an interface they publish for it. Flippa, through a paid scraper on the
+  operator's own account, is the one exception and is off by default (ADR-0006).
+- 2026-12-21 — Idea finding has no daily run limit: it protected a balance the app no longer has.
 - 2026-11-12 — Merges to `main` are squash-only (one commit per PR, one identity).
 - 2026-11-12 — Release as Apache-2.0 open source. The public history starts with one commit holding the
   ChatJS code at the fork point, credited to ChatJS in its message, followed by a clean replay of our
@@ -34,5 +42,6 @@ _Last updated: 2026-11-12 (`main`)_
   private strings, secrets, per-commit verification), and the tested tree is the tip.
 
 ## Session log (newest first, one line each, keep ≤20)
+- 2026-12-21 — Businesses for sale: search, matching, storage and screens built on `feat/listings-261221`.
 - 2026-11-12 — Public release: history rebuilt, release gate passed, pushed; rulesets and repo settings applied.
 - 2026-11-12 — Agent-operating structure installed (hooks, rules, state, docs skeleton).

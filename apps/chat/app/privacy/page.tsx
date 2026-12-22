@@ -13,7 +13,13 @@ import { ISSUES_URL } from "@/lib/project-links";
  * - "sent to the AI providers": `config.services.aiProviders`, under the
  *   operator's own keys (`chat.config.ts`);
  * - "public sources": the research sidecar's source list
- *   (`apps/research/README.md`).
+ *   (`apps/research/README.md`);
+ * - "marketplaces of businesses for sale": which ones may be asked, and what
+ *   each needs, is `lib/listings/sources.ts::LISTING_SOURCES`; what is sent to
+ *   each is its adapter in `lib/listings/adapters/`;
+ * - "TrustMRR's listings are never sent to an AI model":
+ *   `lib/listings/sources.ts::isModelSafe` is the one way into the model match
+ *   (`lib/listings/match.ts`), and TrustMRR fails it.
  * If a deployment of this app is ever offered to other people, this page is not
  * enough for it and must be rewritten by whoever runs it.
  */
@@ -46,6 +52,9 @@ export default function PrivacyPage() {
         <li>
           Your chats and messages, the project facts and evidence taken from
           them, research results, documents and exports.
+        </li>
+        <li>
+          Your searches for businesses for sale and the listings they found.
         </li>
         <li>
           Your sign-in details: name and email address, or the profile that your
@@ -87,6 +96,28 @@ export default function PrivacyPage() {
         operator runs, or DuckDuckGo) by default, and GitHub or a public archive
         of Reddit posts when the operator turns those on. Those sites see the
         queries and the operator&apos;s IP address, not your account.
+      </p>
+
+      <h2>What is sent to marketplaces of businesses for sale</h2>
+      <p>
+        When you search for businesses for sale, {config.appName} takes search
+        words from your idea and sends them to the marketplaces that are
+        switched on: Empire Flippers and SideProjectors by default, TrustMRR and
+        Acquire.com when the operator adds a key, and Flippa, through the
+        scraping service Apify, only when the operator turns it on. What each
+        one receives depends on what it can search by: words, a category, your
+        highest price, your lowest yearly profit, or only a request for its
+        list. Each one sees what it is sent and the operator&apos;s IP address;
+        for Flippa it is Apify that sees them, and Apify runs the search. A
+        service the operator holds a key for also sees that the requests come
+        from that account.
+      </p>
+      <p>
+        To choose the search words and to compare what comes back with your
+        idea, your idea and the text of the listings are sent to the AI
+        provider. TrustMRR&apos;s listings are the exception: they are matched
+        by search words on the operator&apos;s computer and are never sent to an
+        AI model.
       </p>
 
       <h2>Cookies</h2>

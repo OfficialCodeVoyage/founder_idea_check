@@ -14,6 +14,7 @@ paths:
 | env vars or deploy config | the root `.env.example`, `README-DEV.md` |
 | a prerequisite, a port or a quick-start command | `README.md`, `GETTING-STARTED.md` and `README-DEV.md` (the same commands in each) |
 | a research source or its policy | `apps/research/README.md`, `THIRD_PARTY-research.md` |
+| a marketplace of businesses for sale or its policy | a new ADR, `README-DEV.md`, `apps/chat/app/privacy/page.tsx` |
 | copied or adapted third-party code | `THIRD_PARTY.md` or `THIRD_PARTY-research.md`, plus `NOTICE` if it is a new upstream |
 | a phase, criterion or borrowed gate idea | `apps/chat/lib/phases/REFERENCES.md` |
 | a top-level dir or core module | `docs/ARCHITECTURE.md` |

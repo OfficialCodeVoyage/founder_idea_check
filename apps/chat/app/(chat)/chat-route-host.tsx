@@ -8,6 +8,7 @@ import {
   useSearchParams,
 } from "next/navigation";
 import { type ReactNode, useEffect, useMemo } from "react";
+import { clearIdeaDraft } from "@/components/chat/idea-draft";
 import { ChatLoadingShell } from "@/components/chat-loading-shell";
 import { ChatSystem } from "@/components/chat-system";
 import {
@@ -533,6 +534,15 @@ function HostedChatRoute({ route }: { route: HostedParsedChatRoute }) {
 export function ChatRouteHost({ children }: ChatRouteHostProps) {
   const pathname = usePathname();
   const route = useMemo(() => parseChatIdFromPathname(pathname), [pathname]);
+
+  // A text left for the home screen is for the very next page. Someone who
+  // clicked another link before the home screen came up went elsewhere, and
+  // must not find the text there on a later visit.
+  useEffect(() => {
+    if (pathname !== "/") {
+      clearIdeaDraft();
+    }
+  }, [pathname]);
 
   const hosted =
     route.type === "home" ||

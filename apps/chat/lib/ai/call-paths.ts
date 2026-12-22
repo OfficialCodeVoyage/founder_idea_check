@@ -65,6 +65,8 @@ const CALL_PATH_OPTIONS: Record<
   persona: effort("persona"),
   title: effort("title"),
   followups: effort("followups"),
+  // Businesses for sale: search words from an idea, then which listings fit.
+  listings: effort("listings"),
   // Clarify, brief and the supervisor: low effort, because each one runs
   // against the research clock under a small output cap
   // (tools/platform/deep-research/configuration.ts::getDeepResearchConfig).

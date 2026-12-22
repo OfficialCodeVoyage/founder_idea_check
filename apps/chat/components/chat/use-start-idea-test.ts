@@ -1,7 +1,13 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { useCallback } from "react";
+import { toast } from "sonner";
+import {
+  type PickProblemCandidateResult,
+  pickProblemCandidate,
+} from "@/app/actions/problem-candidates";
 import { resolveOpeningModelId } from "@/lib/ai/chat-seed-model";
 import type { ChatMessage } from "@/lib/ai/types";
 import { config } from "@/lib/config";
@@ -17,6 +23,25 @@ import { useAddMessageToTree } from "@/lib/stores/hooks-threads";
 import { useStableChatInput } from "@/providers/chat-input-provider";
 import { useChatModels } from "@/providers/chat-models-provider";
 import { useTRPC } from "@/trpc/react";
+
+/** The project was not created. The message is for the founder, as it is. */
+export class IdeaNotStartedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "IdeaNotStartedError";
+  }
+}
+
+const PICK_REFUSED: Record<
+  Exclude<PickProblemCandidateResult["status"], "picked">,
+  string
+> = {
+  disabled:
+    "Find a problem is switched off, so nothing was started. Describe an idea of your own instead.",
+  "not-found":
+    "The problem you picked is gone, because its run was deleted. Nothing was started. Pick another one, or describe an idea of your own.",
+  unauthorized: "You are signed out, so nothing was started. Sign in first.",
+};
 
 /**
  * START AN IDEA TEST FROM THE HOME SCREEN: create a project for the idea, then
@@ -37,11 +62,17 @@ import { useTRPC } from "@/trpc/react";
  * `resolveOpeningModelId`), not the home screen's last pick. The composer is
  * moved to it too, so the founder's next message goes to the same model.
  *
- * Resolves `true` once the message is sent. Throws when the project cannot be
- * created, before anything is sent, so the caller can keep the text.
+ * WITH A PICK the project is made by `pickProblemCandidate`, which puts the
+ * suggestions in it, and not by `project.create`. A problem that was picked
+ * before has its project already: that one is opened and NOTHING IS SENT, because
+ * its first chat has been held.
+ *
+ * Throws when the project cannot be created, before anything is sent, so the
+ * caller can keep the text.
  */
 export function useStartIdeaTest(chatId: string) {
   const trpc = useTRPC();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const storeApi = useCustomChatStoreApi<ChatMessage>();
   const { setPendingChatConfirmation } = useChatPersistenceActions();
@@ -53,15 +84,37 @@ export function useStartIdeaTest(chatId: string) {
   );
 
   return useCallback(
-    async (description: string): Promise<boolean> => {
+    async ({
+      description,
+      candidateId,
+    }: {
+      description: string;
+      /** The problem candidate the description stands for, or null. */
+      candidateId: string | null;
+    }): Promise<void> => {
       const input = description.trim();
       if (!input) {
-        return false;
+        return;
       }
 
-      const { id: projectId } = await createProject({
-        name: deriveIdeaName(input),
-      });
+      let projectId: string;
+      if (candidateId === null) {
+        const created = await createProject({ name: deriveIdeaName(input) });
+        projectId = created.id;
+      } else {
+        const result = await pickProblemCandidate({ candidateId });
+        if (result.status !== "picked") {
+          throw new IdeaNotStartedError(PICK_REFUSED[result.status]);
+        }
+        projectId = result.projectId;
+        if (!result.created) {
+          toast.info(
+            "You started a project from this problem before. This is it, and nothing new was sent."
+          );
+          router.push(`/project/${projectId}`);
+          return;
+        }
+      }
       queryClient.invalidateQueries({
         queryKey: trpc.project.list.queryKey(),
       });
@@ -89,7 +142,7 @@ export function useStartIdeaTest(chatId: string) {
         // The project exists but nothing was sent. Open it, so the founder
         // can send the idea from the project's own composer.
         window.location.assign(`/project/${projectId}`);
-        return false;
+        return;
       }
 
       setPendingChatConfirmation({ message, projectId, requestSpecs });
@@ -105,7 +158,6 @@ export function useStartIdeaTest(chatId: string) {
         "",
         `/project/${projectId}/chat/${chatId}`
       );
-      return true;
     },
     [
       addMessageToTree,
@@ -114,6 +166,7 @@ export function useStartIdeaTest(chatId: string) {
       getModelById,
       handleModelChange,
       queryClient,
+      router,
       selectedModelId,
       setPendingChatConfirmation,
       storeApi,

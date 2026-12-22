@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
+import { PickedFrom } from "@/components/idea-finding/picked-from";
 import { AssertFactForm } from "@/components/project/assert-fact-form";
 import { FactRow } from "@/components/project/fact-row";
 import { getProjectFacts, getProjectPhases } from "@/lib/db/phase-queries";
@@ -127,6 +128,10 @@ async function ProjectFactsContent({
           Correcting a fact marks it as YOUR assertion rather than something a
           customer said, and the gate is told the difference.
         </p>
+
+        {project.startedFromSuggestion ? (
+          <PickedFrom projectId={projectId} userId={project.userId} />
+        ) : null}
 
         <AssertFactForm
           availableKeys={availableKeys}

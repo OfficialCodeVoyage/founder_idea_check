@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   type IdeaFindingResult,
@@ -136,17 +136,24 @@ function readCandidate(
   };
 }
 
-/** The newest run that matches, whole. One unreadable part makes it unreadable. */
-async function readRun(
-  where: SQL | undefined
-): Promise<StoredIdeaFindingRun | null> {
+/**
+ * The user's newest run, whole, or null when they never ran one.
+ *
+ * Throws `UnreadableIdeaFindingError` when one part of the newest does not parse.
+ * An older readable run is not shown in its place: it would pass for the latest.
+ */
+export async function getLatestIdeaFindingRun({
+  userId,
+}: {
+  userId: string;
+}): Promise<StoredIdeaFindingRun | null> {
   let rows: (typeof ideaFindingRun.$inferSelect)[];
   let candidateRows: (typeof problemCandidate.$inferSelect)[] = [];
   try {
     rows = await db
       .select()
       .from(ideaFindingRun)
-      .where(where)
+      .where(eq(ideaFindingRun.userId, userId))
       .orderBy(desc(ideaFindingRun.createdAt))
       .limit(1);
     if (rows.length > 0) {
@@ -186,58 +193,73 @@ async function readRun(
 }
 
 /**
- * The user's newest run, or null when they never ran one.
+ * Deletes a run with its candidates and quotes. False when it is not this user's
+ * or does not exist, which are the same answer.
  *
- * Throws `UnreadableIdeaFindingError` when the newest one does not parse. An
- * older readable run is not shown in its place: it would pass for the latest.
+ * Projects started from it stay, and stay guarded: their mark is a column of
+ * their own (`Project.startedFromSuggestion`).
  */
-export function getLatestIdeaFindingRun({
-  userId,
-}: {
-  userId: string;
-}): Promise<StoredIdeaFindingRun | null> {
-  return readRun(eq(ideaFindingRun.userId, userId));
-}
-
-export function getIdeaFindingRun({
+export async function deleteIdeaFindingRun({
   runId,
   userId,
 }: {
   runId: string;
   userId: string;
-}): Promise<StoredIdeaFindingRun | null> {
-  return readRun(
-    and(eq(ideaFindingRun.id, runId), eq(ideaFindingRun.userId, userId))
-  );
+}): Promise<boolean> {
+  try {
+    const deleted = await db
+      .delete(ideaFindingRun)
+      .where(
+        and(eq(ideaFindingRun.id, runId), eq(ideaFindingRun.userId, userId))
+      )
+      .returning({ id: ideaFindingRun.id });
+    return deleted.length > 0;
+  } catch (error) {
+    console.error("Failed to delete idea-finding run from database", error);
+    throw error;
+  }
 }
 
-/** The candidate, when it is in one of this user's runs. */
-function ownCandidate(candidateId: string, userId: string): SQL | undefined {
-  return and(
-    eq(problemCandidate.id, candidateId),
-    eq(ideaFindingRun.userId, userId)
-  );
-}
-
-export async function getProblemCandidate({
-  candidateId,
+/**
+ * What a project was started from: the candidate, and the run it stood in. Null
+ * when the run has been deleted, and for a project that did not start from one.
+ *
+ * FOR THE FOUNDER'S EYES ONLY. The quotes are strangers' posts and must not reach
+ * the chat, the facts or the gate (ADR-0007).
+ */
+export async function getPickedCandidate({
+  projectId,
   userId,
 }: {
-  candidateId: string;
+  projectId: string;
   userId: string;
-}): Promise<StoredProblemCandidate | null> {
+}): Promise<{
+  candidate: StoredProblemCandidate;
+  market: string;
+  ranAt: Date;
+} | null> {
   const rows = await db
-    .select({ candidate: problemCandidate })
+    .select({
+      candidate: problemCandidate,
+      market: ideaFindingRun.market,
+      ranAt: ideaFindingRun.createdAt,
+    })
     .from(problemCandidate)
     .innerJoin(ideaFindingRun, eq(ideaFindingRun.id, problemCandidate.runId))
-    .where(ownCandidate(candidateId, userId))
+    .where(
+      and(
+        eq(problemCandidate.pickedProjectId, projectId),
+        eq(ideaFindingRun.userId, userId)
+      )
+    )
+    .limit(1)
     .catch((error: unknown) => {
-      console.error("Failed to get problem candidate from database", error);
+      console.error("Failed to get picked candidate from database", error);
       throw error;
     });
 
   const row = rows.at(0);
-  return row ? readCandidate(row.candidate) : null;
+  return row ? { ...row, candidate: readCandidate(row.candidate) } : null;
 }
 
 /**
@@ -279,7 +301,12 @@ export async function pickCandidate({
           ideaFindingRun,
           eq(ideaFindingRun.id, problemCandidate.runId)
         )
-        .where(ownCandidate(candidateId, userId))
+        .where(
+          and(
+            eq(problemCandidate.id, candidateId),
+            eq(ideaFindingRun.userId, userId)
+          )
+        )
         .for("update", { of: problemCandidate });
       if (!candidate) {
         return null;

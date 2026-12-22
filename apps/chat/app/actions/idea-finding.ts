@@ -18,14 +18,15 @@ import { env } from "@/lib/env";
 import { readRubricBands } from "@/lib/idea-finding/classify";
 import { openSources } from "@/lib/idea-finding/harvest";
 import {
+  type FailedRun,
+  forgetLastStart,
+  noteLastStart,
+} from "@/lib/idea-finding/last-start";
+import {
   createIdeaFindingEmbed,
   createIdeaFindingModelCalls,
 } from "@/lib/idea-finding/model-adapter";
-import {
-  type IdeaFindingInput,
-  type IdeaFindingStep,
-  runIdeaFinding,
-} from "@/lib/idea-finding/run";
+import { type IdeaFindingInput, runIdeaFinding } from "@/lib/idea-finding/run";
 import { MAX_MARKET_CHARS } from "@/lib/idea-finding/types";
 import { createModuleLogger } from "@/lib/logger";
 import { chargeUsageTo } from "@/lib/phases/model-adapters";
@@ -61,12 +62,7 @@ export type StartIdeaFindingRunResult =
   /** This user's run for another market has not ended yet. */
   | { status: "already-running"; market: string }
   /** The run ended early and nothing was stored. What it spent was charged. */
-  | {
-      status: "failed";
-      step: IdeaFindingStep | "save";
-      detail: string;
-      spentCents: number;
-    }
+  | ({ status: "failed" } & FailedRun)
   /** Stored, also when it found nothing: the stored run says why. */
   | { status: "finished"; runId: string; spentCents: number };
 
@@ -232,6 +228,36 @@ async function runChargeAndSave(
   }
 }
 
+/** Notes how the run stands, for a page that did not start it. */
+async function runAndNote(
+  userId: string,
+  market: string,
+  ready: ReadyRun
+): Promise<StartIdeaFindingRunResult> {
+  const start = { market, startedAt: Date.now() };
+  noteLastStart(userId, { ...start, state: { kind: "running" } });
+  try {
+    const result = await runChargeAndSave(userId, market, ready);
+    if (result.status === "failed") {
+      const { detail, spentCents, step } = result;
+      noteLastStart(userId, {
+        ...start,
+        state: { failure: { detail, spentCents, step }, kind: "failed" },
+      });
+    } else if (result.status === "finished") {
+      noteLastStart(userId, {
+        ...start,
+        state: { kind: "finished", runId: result.runId },
+      });
+    }
+    return result;
+  } catch (error) {
+    // Nobody may be told for ever that it still runs.
+    forgetLastStart(userId);
+    throw error;
+  }
+}
+
 /**
  * ONE RUN AT A TIME FOR ONE USER, so that a double click or a second tab does not
  * pay twice.
@@ -313,6 +339,6 @@ export async function startIdeaFindingRun({
   }
   const userId = session.user.id;
   return await runOnce(userId, parsed.data, () =>
-    runChargeAndSave(userId, parsed.data, ready)
+    runAndNote(userId, parsed.data, ready)
   );
 }

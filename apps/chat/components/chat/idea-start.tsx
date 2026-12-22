@@ -18,8 +18,13 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { PHASES } from "@/lib/phases/definitions";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/session-provider";
-import { clearIdeaDraft, readIdeaDraft } from "./idea-draft";
-import { useStartIdeaTest } from "./use-start-idea-test";
+import {
+  clearIdeaDraft,
+  type PickedProblem,
+  pickBehind,
+  readIdeaDraft,
+} from "./idea-draft";
+import { IdeaNotStartedError, useStartIdeaTest } from "./use-start-idea-test";
 
 const FIRST_PHASE = PHASES[0];
 
@@ -53,10 +58,15 @@ function PhaseTrack() {
 function startHint({
   isMobile,
   isSignedIn,
+  pick,
 }: {
   isMobile: boolean;
   isSignedIn: boolean;
+  pick: PickedProblem | null;
 }) {
+  if (pick) {
+    return `Start makes a project named “${pick.projectName}” with the problem you picked in it, marked as a suggestion, and sends the text above as your first message. You can add to the text.`;
+  }
   if (!isSignedIn) {
     return "Each idea is saved as a project on your account, so testing one needs you signed in.";
   }
@@ -77,10 +87,14 @@ export function IdeaStart({
   const hintId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // Usually empty. "Test this business" on a listing leaves a text here
-  // (`components/listings/test-business-button.tsx`), and it is taken once: read
-  // while rendering, which may happen twice, and cleared only after the screen
-  // is up, so a later visit starts empty.
-  const [description, setDescription] = useState(readIdeaDraft);
+  // (`components/listings/test-business-button.tsx`), and "Pick this problem" one
+  // with the pick behind it. It is taken once: read while rendering, which may
+  // happen twice, and cleared only after the screen is up, so a later visit
+  // starts empty.
+  const [draft] = useState(readIdeaDraft);
+  const [description, setDescription] = useState(draft.text);
+  const pick = pickBehind(draft, description);
+  const hasLeftPick = draft.pick !== null && pick === null;
   useEffect(clearIdeaDraft, []);
   const [isStarting, setIsStarting] = useState(false);
   // A synchronous latch beside the state: two Enters inside one frame both
@@ -101,15 +115,22 @@ export function IdeaStart({
     startingRef.current = true;
     setIsStarting(true);
     try {
-      await startIdeaTest(description);
+      await startIdeaTest({
+        candidateId: pick?.candidateId ?? null,
+        description,
+      });
       // Sent: the route has moved to the new project's chat and this screen
       // is hidden. The latch stays set so nothing here can send it twice.
-    } catch {
+    } catch (error) {
       startingRef.current = false;
       setIsStarting(false);
-      toast.error("Could not create a project for this idea. Try again.");
+      toast.error(
+        error instanceof IdeaNotStartedError
+          ? error.message
+          : "Could not create a project for this idea. Try again."
+      );
     }
-  }, [description, isSignedIn, startIdeaTest]);
+  }, [description, isSignedIn, pick, startIdeaTest]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -127,7 +148,7 @@ export function IdeaStart({
     }
   };
 
-  const pickExample = (text: string) => {
+  const fillBox = (text: string) => {
     setDescription(text);
     const textarea = textareaRef.current;
     if (textarea) {
@@ -198,13 +219,36 @@ export function IdeaStart({
         </div>
       </form>
       <p className="mt-2 text-muted-foreground text-xs" id={hintId}>
-        {startHint({ isMobile, isSignedIn: isSignedIn || isSessionPending })}
+        {startHint({
+          isMobile,
+          isSignedIn: isSignedIn || isSessionPending,
+          pick,
+        })}
       </p>
+      {/* In the page before it has text, or a screen reader may not announce it. */}
+      {draft.pick ? (
+        <output className="block text-sm">
+          {hasLeftPick ? (
+            <span className="mt-2 block rounded-md border border-notice-edge bg-notice-surface p-3 text-notice-on-surface">
+              You changed the text, so Start makes an ordinary project without
+              the problem you picked.{" "}
+              <button
+                className="rounded-sm underline underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                disabled={isStarting}
+                onClick={() => fillBox(draft.text)}
+                type="button"
+              >
+                Put the text back
+              </button>
+            </span>
+          ) : null}
+        </output>
+      ) : null}
 
       <SuggestedActions
         className="mt-5"
         disabled={isStarting}
-        onPick={pickExample}
+        onPick={fillBox}
       />
 
       <p className="mt-8 text-muted-foreground text-sm">

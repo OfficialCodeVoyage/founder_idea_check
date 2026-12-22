@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
+import { ScreenHeader, ScreenSkeleton } from "@/components/screen-frame";
 import { getRequestSession } from "@/lib/request-session";
-import { ForSaleHeader, ForSaleSkeleton } from "./for-sale-frame";
 import { readLatestScan } from "./latest-scan";
 import { ScanPanel } from "./scan-panel";
 
@@ -17,7 +17,7 @@ import { ScanPanel } from "./scan-panel";
 export function ForSaleScreen() {
   return (
     <div className="flex h-dvh min-h-0 flex-col">
-      <Suspense fallback={<ForSaleSkeleton />}>
+      <Suspense fallback={<ScreenSkeleton />}>
         <ForSaleContent />
       </Suspense>
     </div>
@@ -37,7 +37,7 @@ async function ForSaleContent() {
 
   return (
     <>
-      <ForSaleHeader title="Businesses for sale" />
+      <ScreenHeader title="Businesses for sale" />
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         <p className="max-w-2xl text-muted-foreground text-sm">
           No idea yet? Type a market, for example hotels, and see which

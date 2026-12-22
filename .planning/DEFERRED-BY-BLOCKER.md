@@ -335,7 +335,7 @@ The judge reads the whole project transcript, so a decline caused by one early m
 
 ### SWEEP-F53 — A phone cannot open the menu from the older project screens
 **Raised:** 2026-12-21, `feat/listings-261221`, while building the For sale screens. **Status:** OPEN (medium)
-Facts, Phases, Canvas and Simulation have no `SidebarTrigger`, and below the sidebar's breakpoint the sidebar is a drawer, so the only way out is the browser's back button. They also stop 52px short of the window. `components/listings/for-sale-frame.tsx::ForSaleHeader` shows the button that is missing.
+Facts, Phases, Canvas and Simulation have no `SidebarTrigger`, and below the sidebar's breakpoint the sidebar is a drawer, so the only way out is the browser's back button. They also stop 52px short of the window. `components/screen-frame.tsx::ScreenHeader` shows the button that is missing.
 **Clearing condition:** the four screens have the menu button on a phone and use the full height.
 
 ### SWEEP-F54 — `bun run build` empties the registry's `retrieve-url` item in the working tree

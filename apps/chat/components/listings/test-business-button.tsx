@@ -22,7 +22,7 @@ export function TestBusinessButton({
   const router = useRouter();
 
   const openHome = () => {
-    leaveIdeaDraft(text);
+    leaveIdeaDraft({ pick: null, text });
     router.push("/");
   };
 

@@ -35,6 +35,16 @@ function QuoteDate({ publishedAt }: { publishedAt: string | null }) {
   );
 }
 
+const WORDS_IN_A_LINK = 8;
+
+/** Enough to tell the links apart, for a reader that has just read the quote. */
+function firstWords(text: string): string {
+  const words = text.split(" ");
+  return words.length > WORDS_IN_A_LINK
+    ? `${words.slice(0, WORDS_IN_A_LINK).join(" ")}…`
+    : text;
+}
+
 export function QuoteList({ quotes }: { quotes: readonly VerifiedQuote[] }) {
   return (
     <ul className="space-y-3">
@@ -61,7 +71,10 @@ export function QuoteList({ quotes }: { quotes: readonly VerifiedQuote[] }) {
             >
               Open the post
               <ExternalLink aria-hidden className="size-3" />
-              <span className="sr-only"> (new tab): {quote.text}</span>
+              <span className="sr-only">
+                {" "}
+                (new tab): {firstWords(quote.text)}
+              </span>
             </a>
           </p>
         </li>

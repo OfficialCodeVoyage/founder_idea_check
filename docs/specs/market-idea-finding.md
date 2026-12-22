@@ -97,7 +97,7 @@ step that fails ends the run with its name and a reason, and what part of a step
   also one call at a time, and given up after three failures in a row. Communities that were not reached are listed.
 - **Time:** plan 20 s, reading 150 s, each use of the embeddings 20 s, classify 45 s, synthesise 40 s: 295 s, and at most
   5 s more for each step whose call does not stop when told. A call that is stopped is charged at the most it can have cost.
-- **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 25 HN hits; 1,200
+- **Caps (constants):** 6 communities, 100 signals per community and kind, 8 queries × 2 tags × 100 HN hits; 1,200
   signals are kept, the newest of each source: each has up to half, and one may use what the other leaves, so that six
   busy communities cannot push out Hacker News. Of the relevant ones the 300 closest to a pain query are classified, the
   newest first only among equals. `leftOut` says how many were left out by either cap; ≤10 themes.
@@ -108,8 +108,8 @@ step that fails ends the run with its name and a reason, and what part of a step
   title says where it was said). Text with no words is nobody's copy. One person's post in three communities is one
   signal; four posts whose text is "Title says it all." under four titles stay four.
 - **Relevance:** `text-embedding-3-small` via `lib/embeddings/provider.ts::getEmbeddingProvider`. A signal is kept when
-  `max(cosineSimilarity(signal, query_i)) >= RELEVANCE_MIN` (start 0.35, set from the hotels QA run). Word overlap is
-  not enough: of the first 10 HN comments for "hotel front desk software", 2 were on topic. A zero vector or one of
+  `max(cosineSimilarity(signal, query_i)) >= RELEVANCE_MIN` (0.35, measured: see "What the first runs
+  showed"). Word overlap is not enough: of the first 10 HN comments for "hotel front desk software", 2 were on topic. A zero vector or one of
   another length is not kept. With no `OPENAI_API_KEY` the provider is null: the run refuses before it spends anything
   and names the variable.
 - **Classify:** batches of 25. Per signal: `speaker` (`works-in-market`|`customer`|`vendor`|`unclear`), `pain` (one
@@ -117,8 +117,8 @@ step that fails ends the run with its name and a reason, and what part of a step
   `prompts/persona/problem-validation-rubric.md`, read from that file). A signal with no pain is dropped. A batch that
   fails is counted in `gaps` as unread and the others carry on. A post the model named a problem for in an answer that is
   out of bounds (`span` not 20–300 characters, `pain` empty or over 300) is not used, and is counted in `gaps` too.
-- **Cluster:** greedy leader clustering on each `pain` embedding, cosine `>= THEME_MIN` (start 0.75), largest first. An
-  item joins the first theme whose leader it is close enough to. Items are taken in the order of their signal's url, so
+- **Cluster:** average-linkage clustering on each `pain` embedding: the two themes most alike on average become one while
+  that average is `>= THEME_MIN` (0.45, measured). Largest first. Items are taken in the order of their signal's url, so
   the order they arrive in changes nothing; equal themes keep that order. The sidecar's `pipeline/cluster.py` is lexical,
   so it is not reused.
 - **Synthesise:** one call for each theme of 3 or more signals; a smaller one can never have its three quotes. The model is
@@ -148,8 +148,8 @@ step that fails ends the run with its name and a reason, and what part of a step
   advert (`address.ts::findCommonDomains`). Threads are counted, not mentions, in the texts that `uniqueSignals` left,
   without case or "www."; a title, a link or an e-mail address names no site. The statement and the target user stay
   strict: the model is told to write "Booking". A quote is plain text and is never made a link.
-- **What a run may say.** "No problem was found" needs 50 signals read (a starting value, like `RELEVANCE_MIN`). With
-  fewer, `thinReason` says how little was read and that this is no finding. It is also never said when the model saw a
+- **What a run may say.** "No problem was found" needs 50 signals read (where Hacker News covers a market, about a third
+  of them name a problem). With fewer, `thinReason` says how little was read and that this is no finding. It is also never said when the model saw a
   problem in an answer that could not be used: `thinReason` then says in how many posts. `gaps` names what neither a lane
   nor a community says: HN searches that failed beside others that answered, signals in a failed batch, answers that could
   not be used, problems that could not be written up.
@@ -326,28 +326,46 @@ https://legal.g2.com/terms-of-use), Google Play reviews (https://policies.google
 https://help.hoteltechreport.com/legal/terms-conditions), Capterra (its terms page answered 403, so unread) and private
 groups (behind a login).
 
-## Cost per run (an estimate, to be measured in PR 7: no paid call was made for this spec)
+## Cost per run
 Prices per million tokens: `claude-haiku-5-5` $0.10 in / $0.50 out
 (`lib/ai/gateways/anthropic-models.ts::ANTHROPIC_MODELS`), `text-embedding-3-small` $0.02
-(`lib/embeddings/text.ts::embeddingCostCents`). Guesses: ~100–130 tokens a signal (500 chars), thinking 0–1× the visible
-output.
+(`lib/embeddings/text.ts::embeddingCostCents`). Tokens of three runs on 2026-12-22 (DevOps teams, solo software founders,
+web developers), Hacker News only. **The cents are worked out from the tokens, not read from a bill:** see "What the first
+runs showed". Tokens in are counted with the app's own counter (o200k); Claude may count a quarter more, about 0.1¢ a run.
 
-| Step | Calls | Tokens in / out per call | Cents in + out |
+| Step | Calls | Tokens in / out, all calls together | Cents |
 |---|---|---|---|
-| Plan | 1 | 0.25k / 0.2–1k | 0.00 + 0.01–0.05 |
-| Embed 1,200 signals, then 300 pains | 2 | 124–167k in all | 0.25–0.33 |
-| Classify | ≤12 | 3.7–4.7k / 0.9–3.6k | 0.45–0.56 + 0.54–2.16 |
-| Synthesise | ≤10 | 1.4–3k / 0.1–0.5k | 0.14–0.30 + 0.05–0.25 |
+| Plan | 1 | 0.25k / 0.3–0.6k | 0.02–0.03 |
+| Embed the signals, then the pains | 2 | about 75k | 0.15 |
+| Classify | 11–12 | 38–43k / 27–50k | 1.75–2.93 |
+| Synthesise | 8–10 | 4.7–8.5k / 4.3–7.4k | 0.27–0.45 |
 
-The prompts were measured on 2026-12-21 with full-length posts and the app's own token counter (o200k); the higher figure
-allows for longer quotes and for Claude counting a quarter more. Their fixed parts are 240, 750 and 280 tokens. The low
-output is half the posts naming a problem and no thinking, the high one every post naming one and as much thinking again.
+About three quarters of what comes out is thinking, at `low` effort.
 
-**A full run is about 1.4–3.7¢, recorded as 2–4¢** (`CostAccumulator.settle` rounds up). With `maxOutputTokens` 8,000 on
+**A full run is about 2.2–3.6¢, recorded as 3–4¢** (`CostAccumulator.settle` rounds up); where little is on topic, about 1¢. With `maxOutputTokens` 8,000 on
 each of the 23 calls it cannot pass about 11¢ (9.2 of output). Haiku 5.5 charges five times both rates for a prompt over
 100,000 tokens; the largest here is under 5,000. Keep the batches: all 1,200 signals in one prompt (156k) would cost 7.8¢
 for input alone. `deductCredits` records the spend after the run, failed or not. The balance is a meter: nothing is reserved or
 refused.
+
+## What the first runs showed (2026-12-22)
+Twelve runs on six markets with live Hacker News posts, real embeddings and this code. `claude-haiku-5-5` at `low` effort
+was asked through Claude Code, with the app's prompts and schemas, because the app had no working Anthropic key. So the
+app's own call to Anthropic, its spend record and the screens have not been seen with a real run. Reddit's archive
+answered HTTP 500 throughout.
+
+- **Relevance:** of 1,223 posts read, a problem was named by 23% or more in every band from 0.35 up, by 7% from 0.3 to
+  0.35 and by 1% from 0.25 to 0.3. 0.35 stays.
+- **Themes:** at 0.75 not one theme of three pains formed. The first rule, joining a post to the first one of a theme, gave the same problem
+  up to three times. Average linkage gave none twice. On the same posts of three markets, 0.4 and 0.45 gave 13 problems,
+  0.5 gave 9 and 0.55 gave 8. At 0.4 one theme took in 51 of 108 pains.
+- **Hits per search:** 100 instead of 25 brought 236 relevant posts instead of 80 for DevOps teams, for 0.1¢ more.
+- **Quotes:** 102 were read against their posts (some came up in more than one run). All are there word for word and none had lost a "not". A few support
+  their problem only loosely.
+- **Limits:** the longest of 232 classify and synthesise answers had 6,615 tokens (8,000 allowed), the slowest took 27 s
+  (45 s allowed).
+- **Hacker News alone does not serve a market outside software.** Hotels gave 7 to 17 problems and dental clinics 25,
+  nearly all told by guests and patients; none became a candidate, and the run says so. Those markets need the archive.
 
 ## Risks / rollback
 - **Arctic Shift is unreliable** ("No uptime or performance guarantees"): in the probes 3 of 3 keyword searches timed
@@ -403,9 +421,10 @@ refused.
    id, and `useStartIdeaTest` then calls `pickProblemCandidate` instead of `project.create`; the "where this came from"
    panel on the project's facts screen; "Delete this run"; `app/privacy/page.tsx`. *Verify:* flag on locally, a hand-made
    run, desktop and phone screenshots looked at; no paid run (pressing Start costs one ordinary chat turn).
-7. **STOP. This PR starts with a paid run and needs the owner's separate yes at that moment;** approving this spec is
-   not that yes. Then the hotels run: set `RELEVANCE_MIN` and `THEME_MIN`, replace the estimate with the measured cost,
-   turn the flag on. *Verify:* "Done when" 1, 3 and 5 for real.
+7. **First runs.** The owner said yes to up to 50¢ on 2026-12-22. Done: the two limits, the grouping rule and the cost
+   ("What the first runs showed"). **Still open, and the flag stays off until then:** the hotels run below in the app
+   itself, which needs an Anthropic key in `.env.local` and the archive to answer. *Verify:* "Done when" 1, 3 and 5 for
+   real.
 
 **The hotels run:** `0056` and `0057` applied to `ic-pg` with `psql` (never `db:migrate`); app and venv sidecar both
 with `RESEARCH_ENABLED_SOURCES=hackernews,arctic-shift`; `PORT=3100 bun run dev:local`; sign in at `/api/dev-login`; run

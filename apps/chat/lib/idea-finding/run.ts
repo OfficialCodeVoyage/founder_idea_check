@@ -46,7 +46,8 @@ const MAX_SIGNALS = 1200;
 const MAX_CLASSIFIED = 300;
 /**
  * With fewer posts read than this, finding nothing says nothing about the market.
- * A starting value: the first paid run sets it, like `./relevance.ts`'s.
+ * In a market that Hacker News covers, about a third of what is read names a
+ * problem, so 50 posts would have brought some 15.
  */
 const MIN_READ_TO_SAY_NONE = 50;
 

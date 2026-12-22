@@ -12,29 +12,31 @@ function at(key: string, degrees: number): Pain {
 const keys = (themes: Pain[][]) => themes.map((t) => t.map((p) => p.key));
 
 describe("clusterThemes", () => {
-  it("joins a pain to a theme at the threshold and not below it", () => {
-    const leader = { key: "a", vector: [1, 0, 0, 0, 0] };
-    // Length 4, so the cosine with the leader is exactly 3/4.
-    const atIt = { key: "b", vector: [3, 2, 1, 1, 1] };
-    const below = { key: "c", vector: [3, 2, 1, 1, 1.01] };
+  it("joins two pains at the threshold and not below it", () => {
+    const pain = { key: "a", vector: [1, 0, 0, 0, 0] };
+    // Length 20, so the cosine with the first is exactly 9/20.
+    const atIt = { key: "b", vector: [9, 17, 5, 2, 1] };
+    const below = { key: "b", vector: [9, 17, 5, 2, 1.01] };
 
-    expect(keys(clusterThemes([leader, atIt, below]))).toEqual([
-      ["a", "b"],
-      ["c"],
-    ]);
+    expect(keys(clusterThemes([pain, atIt]))).toEqual([["a", "b"]]);
+    expect(keys(clusterThemes([pain, below]))).toEqual([["a"], ["b"]]);
   });
 
-  it("compares with a theme's leader, not with its other members", () => {
-    // 40 degrees apart is alike enough; 80 is not.
-    const themes = clusterThemes([at("a", 0), at("b", 40), at("c", 80)]);
-
-    expect(keys(themes)).toEqual([["a", "b"], ["c"]]);
+  it("compares with all of a theme's pains on average, not with one of them", () => {
+    // "b" is not alike enough to "a" (70 degrees), but it is to "a" and "c".
+    expect(keys(clusterThemes([at("a", 0), at("b", 70), at("c", 30)]))).toEqual(
+      [["a", "b", "c"]]
+    );
+    // "c" is alike enough to "b" (55 degrees), but not to "a" and "b".
+    expect(
+      keys(clusterThemes([at("a", 0), at("b", 50), at("c", 105)]))
+    ).toEqual([["a", "b"], ["c"]]);
   });
 
   it("gives the same themes whatever order the pains come in", () => {
     const a = at("a", 0);
-    const b = at("b", 40);
-    const c = at("c", 80);
+    const b = at("b", 50);
+    const c = at("c", 105);
 
     for (const order of [
       [a, b, c],

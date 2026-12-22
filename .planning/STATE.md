@@ -6,18 +6,19 @@ _Last updated: 2026-12-22 (`feat/idea-screens-261221`)_
 ## Current focus
 - Branch: `main`. IdeaGate (formerly Founder Idea Check) was released publicly on 2026-11-12. Every change now lands through a
   squash-merged pull request with a green `ci-success`.
-- In flight: market idea finding, `docs/specs/market-idea-finding.md`. Six of its seven pull requests are built: safeguards
-  (#52), sidecar reads (#53), storage (#54), quote check and scoring (#55), engine (#56) and the screens. **It is off
-  (`features.ideaFinding`) and has never run on a real model.** The seventh starts with a paid run that needs the owner's
-  own yes, measures the cost and the two thresholds, and only then switches it on.
-- The Reddit archive (Arctic Shift) answered HTTP 500 to every request on 2026-12-21 and 22. Its new reads have never been
-  answered live, and for most markets a run without it is weak. Try it again before the paid run.
+- In flight: market idea finding, `docs/specs/market-idea-finding.md`. All of it is built and **off**
+  (`features.ideaFinding`). On 2026-12-22 twelve test runs with real posts and the real model set its limits, its grouping
+  rule and its cost (the spec, "What the first runs showed"). The model was asked through Claude Code, so the app itself
+  has not made one real run yet: that needs an Anthropic key, and it comes before the switch.
+- The Reddit archive (Arctic Shift) answered HTTP 500 to every request on 2026-12-21 and 22. Without it a run works for
+  software markets and finds nothing for hotels or dental clinics.
 - Done 2026-12-21: businesses for sale (#51, rules in `docs/ADR/0006-businesses-for-sale-sources.md`). TrustMRR,
   Acquire.com and Flippa are built from their documentation and have not answered a real request yet: that needs a key
   for each. No security review has covered it (SWEEP-F56).
 - Next: the open Dependabot updates.
-- Waiting on owner: the yes for the paid idea-finding run, and what to do if the Reddit archive stays down; a TrustMRR key, to try that marketplace for real; TrustMRR's written permission before its listings
-  may reach a model or a hosted copy.
+- Waiting on owner: a working `ANTHROPIC_API_KEY` in `.env.local`, for the first idea-finding run in the app; a TrustMRR
+  key, to try that marketplace for real; TrustMRR's written permission before its listings may reach a model or a hosted
+  copy.
 - Setup progress and the mapping table: `.planning/agent-setup.md`.
 
 ## Roadmap (next 3–5 items)

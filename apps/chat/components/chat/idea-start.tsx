@@ -15,6 +15,7 @@ import { SuggestedActions } from "@/components/suggested-actions";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { EXAMPLE_IDEAS } from "@/lib/example-ideas";
 import { PICK_SENTENCE } from "@/lib/idea-finding/pick-text";
 import { PHASES } from "@/lib/phases/definitions";
 import { cn } from "@/lib/utils";
@@ -179,10 +180,13 @@ export function IdeaStart({
     }
   };
 
-  const putPickBack = () =>
-    fillBox(
-      description.trim() ? `${PICK_SENTENCE} ${description}` : draft.text
-    );
+  const putPickBack = () => {
+    // An example is another idea, and not theirs: it does not go with the pick.
+    const isTheirs =
+      description.trim().length > 0 &&
+      EXAMPLE_IDEAS.every((example) => example.text !== description.trim());
+    fillBox(isTheirs ? `${PICK_SENTENCE} ${description}` : draft.text);
+  };
 
   return (
     <section aria-labelledby={`${textareaId}-heading`} className="w-full">

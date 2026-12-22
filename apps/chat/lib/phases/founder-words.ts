@@ -1,3 +1,4 @@
+import { EXAMPLE_IDEAS } from "@/lib/example-ideas";
 import { PICK_TEXT } from "@/lib/idea-finding/pick-text";
 import { norm } from "@/lib/utils/norm";
 import {
@@ -158,14 +159,49 @@ function isAsked(text: string, start: number, end: number): boolean {
   return false;
 }
 
+/** A stretch of a message, and where in the whole message it stands. */
+type Passage = { text: string; message: string; at: number };
+
+/** In order. One that is not found stands at -1. */
+function inMessage(texts: readonly string[], message: string): Passage[] {
+  const whole = norm(message);
+  let from = 0;
+  return texts.map((text) => {
+    const at = whole.indexOf(text, from);
+    from = at < 0 ? from : at + text.length;
+    return { at, message: whole, text };
+  });
+}
+
 /**
- * The parts as they stand in `text`, or null when one is missing or is asked.
+ * Asked in the passage, or in the message it was taken from: "Do auditors match
+ * totals by hand, and can you then help me plan interviews?" ends in a sentence
+ * of the app's, which takes the question mark with it.
+ */
+function isAskedIn(
+  { text, message, at }: Passage,
+  start: number,
+  end: number
+): boolean {
+  return (
+    at < 0 ||
+    isAsked(text, start, end) ||
+    isAsked(message, at + start, at + end)
+  );
+}
+
+/**
+ * The parts as they stand in a passage, or null when one is missing or is asked.
  *
  * Case is ignored, because a model capitalises a quote it starts a sentence
  * with. Whole words only: "HR" is not found in "three". In order, because that
  * is what an ellipsis claims.
  */
-function findInOrder(text: string, parts: readonly string[]): string | null {
+function findInOrder(
+  passage: Passage,
+  parts: readonly string[]
+): string | null {
+  const { text } = passage;
   const found: string[] = [];
   let from = 0;
   for (const part of parts) {
@@ -175,7 +211,7 @@ function findInOrder(text: string, parts: readonly string[]): string | null {
     );
     pattern.lastIndex = from;
     const match = pattern.exec(text);
-    if (match === null || isAsked(text, match.index, pattern.lastIndex)) {
+    if (match === null || isAskedIn(passage, match.index, pattern.lastIndex)) {
       return null;
     }
     found.push(asWritten(text, match.index, pattern.lastIndex));
@@ -189,10 +225,12 @@ function findInOrder(text: string, parts: readonly string[]): string | null {
  *
  * The first message of a picked project is `PICK_TEXT`, which the app wrote and
  * the founder only sent. It can share a word with any suggestion ("posts",
- * "interviews"), so left in it would state one that nobody has stated.
+ * "interviews"), so left in it would state one that nobody has stated. An example
+ * idea can stand beside it, put there with one click, and states a whole problem.
  */
 const SENTENCE_BREAK = /(?<=[.!?\u3002\uFF01\uFF1F])\s+|\n/u;
-const APP_SENTENCES = PICK_TEXT.split(SENTENCE_BREAK)
+const APP_SENTENCES = [PICK_TEXT, ...EXAMPLE_IDEAS.map(({ text }) => text)]
+  .flatMap((text) => text.split(SENTENCE_BREAK))
   .filter((sentence) => sentence.length > 0)
   .map((sentence) => ({
     sentence,
@@ -326,7 +364,7 @@ export function founderWordsFor(
   }
   const typed = turn
     .filter((message) => message.role === "user" && !message.isClicked)
-    .flatMap((message) => typedPassages(message.text));
+    .flatMap((message) => inMessage(typedPassages(message.text), message.text));
   for (const passage of typed) {
     const words = findInOrder(passage, parts);
     if (words === null) {

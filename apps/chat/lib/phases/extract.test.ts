@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { PICK_TEXT } from "@/lib/idea-finding/pick-text";
+import { EXAMPLE_IDEAS } from "@/lib/example-ideas";
+import { PICK_SENTENCE, PICK_TEXT } from "@/lib/idea-finding/pick-text";
 import { PHASE_ONE } from "./definitions";
 import {
   buildExtractionPrompt,
@@ -432,6 +433,32 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
       ],
     ]) {
       expect(store(value, evidence, founder)).toEqual([]);
+    }
+
+    // A question that runs on into a sentence of ours, which takes its "?" along.
+    const MATCH = "night auditors match card totals by hand";
+    const HELP = "help me plan interviews with people who might have it?";
+    for (const founder of [
+      `${PICK_SENTENCE} Do ${MATCH}, and can you then ${HELP}`,
+      `Do ${MATCH}\nand ${HELP.replace("interviews", "some interviews")}`,
+    ]) {
+      expect(store("Night auditors match totals", MATCH, founder)).toEqual([]);
+    }
+    expect(
+      store(
+        "Night auditors match totals",
+        MATCH,
+        `Our ${MATCH}, can you then ${HELP}`
+      )
+    ).toEqual([MATCH]);
+
+    // An example idea beside the pick, as it was and with a word changed.
+    for (const { text } of EXAMPLE_IDEAS) {
+      const [first] = text.split(". ");
+      const changed = text.replace(" a ", " a very ");
+      for (const example of [text, changed]) {
+        expect(store(first, first, `${PICK_SENTENCE} ${example}`)).toEqual([]);
+      }
     }
 
     // What the founder adds counts, also in words the text uses.

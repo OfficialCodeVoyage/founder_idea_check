@@ -304,6 +304,33 @@ export const SUGGESTED_FACT_KEYS = [
   "target_user",
 ] as const;
 
+/**
+ * PURE. The keys market idea finding suggested and the founder has not stated:
+ * every stored suggestion and, in a project marked as started from a pick
+ * (`guarded`, `Project.startedFromSuggestion`), each of `SUGGESTED_FACT_KEYS`
+ * with no established fact.
+ *
+ * The second half is what a deleted suggestion leaves behind. It is no longer
+ * among the facts, but the interviewer has read it out and the transcript keeps
+ * it, so the gate, the extractor and the interviewer all have to know. They ask
+ * here, so they cannot disagree.
+ */
+export function unstatedSuggestions(
+  facts: readonly Pick<KnownFact, "key" | "origin">[],
+  guarded: boolean
+): readonly string[] {
+  const established = new Set(
+    facts.filter(countsAsEstablished).map((fact) => fact.key)
+  );
+  const stored = facts
+    .filter((fact) => !countsAsEstablished(fact))
+    .map((fact) => fact.key);
+  const picked = guarded
+    ? SUGGESTED_FACT_KEYS.filter((key) => !established.has(key))
+    : [];
+  return [...new Set([...stored, ...picked])];
+}
+
 /** A fact as stored / as read back into a prompt. */
 export const KnownFactSchema = z.object({
   key: z.string().regex(FACT_KEY_PATTERN),

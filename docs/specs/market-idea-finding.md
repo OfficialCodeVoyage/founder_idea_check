@@ -19,8 +19,8 @@ teaches that gates are decoration. Idea finding has no gate; the new project's g
 4. **Browse:** 5–10 ranked cards with statement, target user, F×I×W×P and band, thread and community counts, and 3–6
    quotes with source, date and link (fewer cards only with a written reason), then the lane report.
 5. **Pick:** opens the home screen's idea box with a short text that does not contain the statement. Start creates a
-   Project named after the statement, with facts `problem_statement` and `target_user` of origin `idea-finding`. Its
-   first chat asks the founder to restate both in their own words and to plan interviews.
+   Project named after the market and the rank ("Hotels, problem 3"), with facts `problem_statement` and `target_user`
+   of origin `idea-finding`. Its first chat asks the founder to restate both in their own words and to plan interviews.
 
 ## Scope
 **In (v1):** one market per run; posts and comments from Arctic Shift and Hacker News; two tables; run and pick screens;
@@ -101,15 +101,16 @@ The stored shapes are zod schemas in `lib/idea-finding/types.ts`, parsed on read
   `problemStatement`, `targetUser`, `quotes` jsonb `[{sourceId, threadId, community, url, publishedAt, text, speaker,
   levels}]` (CHECK a list of ≥ 3), `frequency`/`intensity`/`workarounds`/`wtp` (CHECK 1–5), `rubricScore` (CHECK = their
   product), `distinctThreads`, `distinctCommunities`, `pickedProjectId` → Project (set null, indexed). `threadId` is
-  required, so a signal that names no thread cannot be quoted. `community` is what `distinctCommunities` counts (null on
-  Hacker News, one community).
+  required, so a signal that names no thread cannot be quoted. The two texts are put on one line by the schema.
+  `community` is what `distinctCommunities` counts (null on Hacker News, one community).
 - `Project.startedFromSuggestion` (boolean, default false): this project came from a pick. See rule 4 below.
 - `lib/db/idea-finding-queries.ts` puts the owner in the `WHERE` (join to `IdeaFindingRun.userId`, as
   `getAllMessagesByProjectId` does): not yours and missing are the same answer. `pickCandidate` is the only writer of
-  the new origin: one transaction creates the project (named by `lib/idea-name.ts::deriveIdeaName` from the statement),
-  writes both facts (confidence `MIN_FACT_CONFIDENCE`, 40), sets the mark and sets `pickedProjectId`. It locks the
-  candidate, so picking again, also at the same moment, returns that project with `created: false`, and the caller opens
-  it without sending a first message. If that project was deleted, a pick makes a new one.
+  the new origin: one transaction creates the project (named by `lib/idea-name.ts::pickedProjectName` from the market
+  and the rank, because a name is printed without a marker), writes both facts (confidence `MIN_FACT_CONFIDENCE`, 40),
+  sets the mark and sets `pickedProjectId`. It locks the candidate, so picking again, also at the same moment, returns
+  that project with `created: false`, and the caller opens it without sending a first message. If that project was
+  deleted, a pick makes a new one.
 
 ## Keeping the new origin out of evidence (PR 1, before anything else)
 The origin is a two-value union written out in `lib/phases/types.ts::KnownFactSchema`, `context.ts::StoredFact`,
@@ -121,21 +122,29 @@ an exhaustive `switch` in `renderFacts`, and migration `0056` with the CHECK `Pr
 Then:
 1. `renderFacts` appends ", suggested by market idea finding from public posts; not stated by the founder; not
    evidence". It reaches the judge, the extractor and the per-turn block (`context.ts`), as Incident 5 requires, and
-   `lib/phases/directive.ts` tells the interviewer to ask for both facts in the founder's own words.
+   `lib/phases/directive.ts` tells the interviewer to ask for both facts in the founder's own words. The value is printed on
+   one line whatever is stored: a public post can steer the model into a statement with a line break and a forged fact.
 2. `evaluateGate` leaves `idea-finding` facts out of `factCount`: a project holding only them BLOCKs `no-facts-yet`.
 3. `decideGate` gains `suggestedOnlyCriteria`, ids that `evaluateGate` works out (`GateCriterionMeta` has no fact key):
    a criterion that names a fact (`artifact-exists`, or `metric-threshold` by its metric) which is `idea-finding` drops from
    `met` to `partial`, and a blocking partial BLOCKs. `tolerateBlockingPartials` never applies to it. Whatever label the
    judge gave, the gap is "the founder's own statement of <key>" and the question asks for the founder's own words: the
-   judge's own question may be a yes/no one about the suggestion, whose answer never counts.
+   judge's own question may be a yes/no one about the suggestion, whose answer never counts. In a project that started from
+   a pick (PR 3) the same holds after the suggestion is deleted, because the transcript keeps the assistant saying it. The
+   gate, the extractor and the interviewer all ask `types.ts::unstatedSuggestions`.
 4. The founder's words take over, and only theirs. The project is **guarded**, and then:
-   - `extract.ts::reconcileFacts` stores an extraction, under a guarded key, only when `founder-words.ts::founderWordsFor` finds
-     the founder's own words behind it. Each part of the `evidence` (split at an ellipsis; compared after `norm`, without
-     case, outer punctuation or a leading "USER:") must stand in the founder's own message. The extractor also reads the
-     assistant's reply, so an interviewer repeating the suggestion would otherwise launder it, as that fact or as another.
-     The words must also share a telling word with the value: agreement at any length ("yes, that is exactly the problem")
-     is found in the founder's turn, but it states nothing.
+   - `extract.ts::reconcileFacts` stores an extraction, under a guarded key, only when
+     `founder-words.ts::founderWordsFor` finds the founder's own words behind it. Each part of the `evidence` (split at
+     an ellipsis; compared after `norm`, without case, outer punctuation or a leading "USER:") must stand in the
+     founder's own message. The extractor also reads the assistant's reply, so an interviewer repeating the suggestion
+     would otherwise launder it, as that fact or as another. The words must also share a telling word with the value:
+     agreement at any length ("yes, that is exactly the problem") is found in the founder's turn, but it states nothing.
    - The stored value is those words, never the extractor's rewrite, which can claim more than was said.
+   - A fact the founder has already stated is extended, never replaced (PR 3, `founder-words.ts::extendStatement`): a
+     later sentence that shares one word would otherwise wipe it out. The extractor's sentence is taken when it keeps
+     every telling word of the stored value and each of its other words, joining words aside, is the founder's, stored
+     or said now. Otherwise the quoted words are added after the stored value, when they bring a telling word it lacks
+     and the result fits `MAX_EXTRACTED_VALUE`. Otherwise the fact stays as it is. The confidence rules are unchanged.
    - An `idea-finding` fact is replaced before the "unchanged" and confidence tests. A refused fact is logged by key.
    - `buildExtractionPrompt` says "do not repeat unchanged". When such a fact is present, and only then, it adds: emit
      the founder's restatement even if the value is the same, quote every fact from the founder, and nothing for a bare
@@ -149,7 +158,8 @@ Then:
      and for the extraction prompt. The mark is on the project and not read from `ProblemCandidate.pickedProjectId`,
      because deleting a run deletes the candidate and must not lift it. Tests: both deleted, every key is still guarded;
      both established, only the two are; an ordinary project has no guard. It is worked out from the facts as they stand:
-     deleting one of the two in a later phase guards every key again, and that phase cannot write it back.
+     deleting one of the two in a later phase guards every key again, and that phase cannot write it back. The interviewer
+     is therefore told there not to ask for it, and that a "yes" records nothing.
    - `lib/db/fact-upsert.ts::PROJECT_FACT_UPSERT_SET` never writes `origin`, so the row would stay `idea-finding` and
      BLOCK for ever. It must turn that value into `extracted` and leave the others alone.
    - Correct on the facts screen also works: `correctProjectFact` makes the fact the founder's.
@@ -218,11 +228,14 @@ refused.
 2. Every shown quote passes `verifyQuote` (a test drops a paraphrase, a quote from another run's signal and a quote
    found only in a comment's title), and tests for `scoreCandidate` pin the formula, the bands, the two-thread rule and
    the order.
-3. A pick creates one project with exactly the two facts (`idea-finding`, confidence 40), marked on the facts screen.
+3. A pick creates one project, named "Hotels, problem 3" for the third candidate of a `hotels` run, with exactly the two
+   facts (`idea-finding`, confidence 40), marked on the facts screen. The name does not hold the statement.
 4. `gate.test.ts`: with only those facts, a stub judge saying all `met` still BLOCKs (`no-facts-yet`); with one
    extracted fact added, `problem-statement` is `partial`. `extract.test.ts`: the founder's words replace an
    `idea-finding` fact, the assistant's do not. `fact-upsert.test.ts`: the origin changes with them. `runtime.test.ts`:
-   the marker reaches the judge and the extractor, and beside a suggestion only the founder's words are stored.
+   the marker reaches the judge and the extractor, and beside a suggestion only the founder's words are stored. In a
+   picked project with both suggestions deleted, a judge saying all `met` still BLOCKs, and a stated fact survives a
+   later fragment.
 5. Another user's run or candidate answers "not found"; `spentCents` equals the drop in `UserCredit.credits`.
 6. `bun run verify`, `bun run test:unit` and the sidecar's pytest pass.
 
@@ -233,9 +246,9 @@ refused.
 2. **Sidecar:** the options, `thread_id`, `/v1/communities`, `apps/research/README.md`, `THIRD_PARTY-research.md`, the
    route list in `docs/ARCHITECTURE.md`. Requests without the new options behave as today. *Verify:* pytest, no network.
 3. **Storage:** the stored shapes (`types.ts`), both tables, migration `0057`, the queries, `docs/DATABASE.md`,
-   `CONTEXT.md`, and the lasting guard (rule 4). Apply `0057` to a database before this
-   PR's code runs on it: every read of a project selects the new column. *Verify:* replay; there, another user's id finds
-   nothing and a second pick adds no project; the guard's test.
+   `CONTEXT.md`, and the lasting guard (rules 1, 3 and 4). Apply `0057` to a database before this PR's code runs on it:
+   every read of a project selects the new column. *Verify:* replay; there, another user's id finds nothing and a second
+   pick adds no project; the guard's tests.
 4. **Pure core:** plan schema, relevance, clustering, `verifyQuote`, `scoreCandidate`, the module's row in
    `docs/ARCHITECTURE.md`. *Verify:* "Done when" 2.
 5. **Run engine:** steps, time limits, model calls, spend, lane report, the flag (off), and

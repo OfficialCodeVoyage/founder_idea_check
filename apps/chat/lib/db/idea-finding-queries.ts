@@ -9,7 +9,7 @@ import {
   type ProblemCandidate,
   ProblemCandidateSchema,
 } from "@/lib/idea-finding/types";
-import { deriveIdeaName } from "@/lib/idea-name";
+import { pickedProjectName } from "@/lib/idea-name";
 import { PHASE_ONE } from "@/lib/phases/definitions";
 import { MIN_FACT_CONFIDENCE } from "@/lib/phases/extract";
 import { SUGGESTED_FACT_KEYS } from "@/lib/phases/types";
@@ -255,7 +255,7 @@ export async function getProblemCandidate({
  * the project was there already, so the caller opens it and sends no first
  * message. If that project has been deleted since, the next pick makes a new one.
  *
- * Only the two texts are read, so quotes that no longer parse do not stop a pick.
+ * The quotes are not read, so quotes that no longer parse do not stop a pick.
  */
 export async function pickCandidate({
   candidateId,
@@ -268,8 +268,10 @@ export async function pickCandidate({
     return await db.transaction(async (tx) => {
       const [candidate] = await tx
         .select({
+          market: ideaFindingRun.market,
           pickedProjectId: problemCandidate.pickedProjectId,
           problemStatement: problemCandidate.problemStatement,
+          rank: problemCandidate.rank,
           targetUser: problemCandidate.targetUser,
         })
         .from(problemCandidate)
@@ -291,7 +293,7 @@ export async function pickCandidate({
         .insert(project)
         .values({
           createdAt: now,
-          name: deriveIdeaName(candidate.problemStatement),
+          name: pickedProjectName(candidate),
           startedFromSuggestion: true,
           updatedAt: now,
           userId,

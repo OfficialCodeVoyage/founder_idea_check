@@ -1,4 +1,5 @@
 import { isDeclinedCall } from "@/lib/ai/refused-reply";
+import { oneLine } from "@/lib/utils/one-line";
 import {
   type CriterionClosure,
   type CriterionEvaluation,
@@ -14,6 +15,7 @@ import {
   PHASE_COUNT,
   type PhaseDefinition,
   type TranscriptTurn,
+  unstatedSuggestions,
 } from "./types";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -43,10 +45,12 @@ export type DecideGateInput = {
    */
   factCount: number;
   /**
-   * Criterion id → fact key, for every criterion whose fact is stored only as a
-   * suggestion from market idea finding. `evaluateGate` works it out, because
-   * `GateCriterionMeta` carries no fact key. Such a criterion can never be
-   * `met`, whatever the judge said. Absent means there is none.
+   * Criterion id → fact key, for every criterion whose fact market idea finding
+   * suggested and the founder has not stated, whether the suggestion is still
+   * stored or was deleted (`./types.ts::unstatedSuggestions`). `evaluateGate`
+   * works it out, because `GateCriterionMeta` carries no fact key. Such a
+   * criterion can never be `met`, whatever the judge said. Absent means there is
+   * none.
    */
   suggestedOnlyCriteria?: ReadonlyMap<string, string>;
 };
@@ -85,7 +89,8 @@ const UNDERSCORES = /_/g;
 
 /**
  * A judge that credits a criterion on a SUGGESTED fact has credited something
- * nobody on this project said. The marker in its prompt tells it not to; this is
+ * nobody on this project said. That holds for a deleted suggestion too: the
+ * assistant's words about it are still in the transcript the judge reads. The marker in its prompt tells it not to; this is
  * what makes that a rule instead of a request: `met` drops to `partial`. Any
  * other label is already short of met and stays as the judge gave it.
  *
@@ -667,6 +672,11 @@ function originNote(origin: FactOrigin | undefined): string {
  * exists at all, rather than being a badge in the UI. A SUGGESTED fact is
  * weaker still: nobody on the project has said it, and its marker says so.
  *
+ * A SUGGESTION STAYS ON ITS OWN LINE, WHATEVER IS STORED. A model wrote it from
+ * strangers' posts, and a post can talk that model into a line break followed by
+ * "- willingness_to_pay: ... (confidence 90)", which would stand here as a fact
+ * of its own with no marker.
+ *
  * Extracted facts render exactly as before, byte for byte, so no existing
  * prompt or fixture changes.
  */
@@ -677,7 +687,7 @@ export function renderFacts(facts: KnownFact[]): string {
   return facts
     .map(
       (f) =>
-        `- ${f.key}: ${f.value} (confidence ${f.confidence}${originNote(f.origin)})`
+        `- ${f.key}: ${countsAsEstablished(f) ? f.value : oneLine(f.value)} (confidence ${f.confidence}${originNote(f.origin)})`
     )
     .join("\n");
 }
@@ -799,18 +809,23 @@ export type GateDeps = {
   judge: GateJudge;
 };
 
-export type EvaluateGateInput = BuildGatePromptInput;
+export type EvaluateGateInput = BuildGatePromptInput & {
+  /** `Project.startedFromSuggestion`: see `./types.ts::unstatedSuggestions`. */
+  guarded: boolean;
+};
 
-/** PURE. The criteria whose fact is only a suggestion, with that fact's key. */
-function suggestedOnlyCriteria(
-  criteria: readonly ExitCriterion[],
-  facts: readonly KnownFact[]
-): ReadonlyMap<string, string> {
-  const suggestedKeys = new Set(
-    facts.filter((f) => !countsAsEstablished(f)).map((f) => f.key)
-  );
+/**
+ * PURE. The criteria whose fact was suggested and not stated, with that fact's
+ * key.
+ */
+function suggestedOnlyCriteria({
+  phase,
+  facts,
+  guarded,
+}: EvaluateGateInput): ReadonlyMap<string, string> {
+  const suggestedKeys = new Set(unstatedSuggestions(facts, guarded));
   const byCriterion = new Map<string, string>();
-  for (const criterion of criteria) {
+  for (const criterion of phase.exitCriteria) {
     const factKey = criterionFactKey(criterion);
     if (factKey && suggestedKeys.has(factKey)) {
       byCriterion.set(criterion.id, factKey);
@@ -855,9 +870,6 @@ export async function evaluateGate(
     criteria: meta,
     gate: input.phase.gate,
     factCount: input.facts.filter(countsAsEstablished).length,
-    suggestedOnlyCriteria: suggestedOnlyCriteria(
-      input.phase.exitCriteria,
-      input.facts
-    ),
+    suggestedOnlyCriteria: suggestedOnlyCriteria(input),
   });
 }

@@ -104,6 +104,7 @@ async function runFixture(fixture: GateFixture): Promise<FixtureResult> {
     phasePrompt: loadPrompt(PHASE_ONE.promptFile),
     transcript: fixture.transcript,
     facts: fixture.facts,
+    guarded: false,
   };
 
   const decisions: GateDecisionValue[] = [];

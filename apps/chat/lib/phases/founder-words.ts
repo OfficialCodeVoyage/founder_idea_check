@@ -61,12 +61,29 @@ const WORD = new RegExp(`[${WORD_CHARS}]{2,}|\\p{N}`, "gu");
 /** "The dentist" and "Dentists" are the same answer. Never "HR" or "gas". */
 const PLURAL_S = /(?<=.{3})s$/u;
 
-function tellingWords(text: string): string[] {
+function wordsOf(text: string, ignored?: ReadonlySet<string>): string[] {
   const words = norm(text).toLowerCase().match(WORD) ?? [];
   return words
-    .filter((word) => !UNTELLING_WORDS.has(word))
+    .filter((word) => !ignored?.has(word))
     .map((word) => word.replace(PLURAL_S, ""));
 }
+
+function tellingWords(text: string): string[] {
+  return wordsOf(text, UNTELLING_WORDS);
+}
+
+/**
+ * The only words an extractor may bring of its own when it joins two statements
+ * into one sentence. MUCH shorter than `UNTELLING_WORDS`, which also holds "not",
+ * "never", "most", "always" and "must": those say nothing about WHICH problem,
+ * but they turn a statement round or make it bigger. "Because" and "when" are out
+ * too: they claim a link the founder did not make.
+ */
+const JOINING_WORDS: ReadonlySet<string> = new Set(
+  "a an the of to in on at by for from with and but who which that this these those it its their they is are was were be been being has have had does do did also".split(
+    " "
+  )
+);
 
 /** What a model puts around a quote. Not "$" or "%": those are part of it. */
 const OUTER_PUNCTUATION =
@@ -153,4 +170,52 @@ export function founderWordsFor(
     return isAboutTheFact && words.length <= MAX_EXTRACTED_VALUE ? words : null;
   }
   return null;
+}
+
+const SENTENCE_END = /[.!?]$/;
+
+/**
+ * PURE. An established statement together with what the founder has now added to
+ * it, or null when they added nothing.
+ *
+ * For a guarded key that already holds a fact. Writing only the new words there
+ * would lose the old ones: "the night audit is done by a temp at weekends" is
+ * about the same thing as "night audit takes me three hours a night", and does
+ * not replace it.
+ *
+ *  1. `merged`, the extractor's own sentence, when it loses no telling word of
+ *     the statement and every word in it is the founder's, already stored or
+ *     said now (`JOINING_WORDS` aside). Both halves are needed: a sentence that
+ *     holds only the new words claims nothing extra and still wipes out the old.
+ *  2. Otherwise the statement with the founder's words after it, when they bring
+ *     a telling word it lacks. A correction therefore stands beside what it
+ *     corrects, and the judge reads both.
+ *
+ * `words` is what `founderWordsFor` found.
+ */
+export function extendStatement({
+  stored,
+  words,
+  merged,
+}: {
+  stored: string;
+  words: string;
+  merged: string;
+}): string | null {
+  const known = new Set(tellingWords(stored));
+  const kept = new Set(tellingWords(merged));
+  const founders = new Set([...wordsOf(stored), ...wordsOf(words)]);
+  const losesNothing =
+    known.size > 0 && [...known].every((word) => kept.has(word));
+  const addsNothingOfItsOwn = wordsOf(merged, JOINING_WORDS).every((word) =>
+    founders.has(word)
+  );
+  if (losesNothing && addsNothingOfItsOwn) {
+    return norm(merged);
+  }
+  if (tellingWords(words).every((word) => known.has(word))) {
+    return null;
+  }
+  const extended = `${stored}${SENTENCE_END.test(stored) ? "" : "."} ${words}`;
+  return extended.length <= MAX_EXTRACTED_VALUE ? extended : null;
 }

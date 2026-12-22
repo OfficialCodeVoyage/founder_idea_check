@@ -52,11 +52,11 @@ import {
 import { humanizeCriterionId, trustedCriterionStatuses } from "./rail";
 import {
   type CriterionStatus,
-  countsAsEstablished,
   type FactOrigin,
   type GateVerdict,
   type PhaseDefinition,
   type TranscriptTurn,
+  unstatedSuggestions,
 } from "./types";
 
 const log = createModuleLogger("phases:runtime");
@@ -351,6 +351,18 @@ function openFieldworkTitles(
 }
 
 /**
+ * Did this project start from a pick of market idea finding (ADR-0007)? The gate,
+ * the extractor and the interviewer all depend on it.
+ *
+ * Read from the project and not from the caller, so no caller can forget it.
+ * Fails closed: only a row that says "not from a suggestion" is unguarded.
+ */
+async function isGuarded(projectId: string): Promise<boolean> {
+  const project = await getProjectById({ id: projectId });
+  return project?.startedFromSuggestion !== false;
+}
+
+/**
  * Read-side: what gets appended to the chat system prompt, at the START of the
  * turn.
  *
@@ -384,9 +396,10 @@ export async function buildPhaseSystemBlock({
    */
   costAccumulator?: CostAccumulator;
 }): Promise<string> {
-  const [factRows, phaseRows] = await Promise.all([
+  const [factRows, phaseRows, guarded] = await Promise.all([
     getProjectFacts({ projectId }),
     getProjectPhases({ projectId }),
+    isGuarded(projectId),
   ]);
 
   const resolution = resolveCurrentPhase(
@@ -493,9 +506,7 @@ export async function buildPhaseSystemBlock({
       workflowComplete: resolution.workflowComplete,
       target,
       openFieldworkTitles: openFieldworkTitles(phase, statuses),
-      suggestedFactKeys: storedFacts
-        .filter((fact) => !countsAsEstablished(fact))
-        .map((fact) => fact.key),
+      suggestedFactKeys: unstatedSuggestions(storedFacts, guarded),
     }),
   });
 }
@@ -677,17 +688,14 @@ async function runPhasePass({
   phase: PhaseDefinition;
   costAccumulator?: CostAccumulator;
 }): Promise<{ decision: "PASS" | "WARN" | "BLOCK"; factsChanged: number }> {
-  const [projectMessages, chatMessages, priorRows, project] = await Promise.all(
+  const [projectMessages, chatMessages, priorRows, guarded] = await Promise.all(
     [
       getAllMessagesByProjectId({ projectId, userId }),
       getAllMessagesByChatId({ chatId }),
       getProjectFacts({ projectId }),
-      getProjectById({ id: projectId }),
+      isGuarded(projectId),
     ]
   );
-  // Read from the project and not from the caller, so no caller can forget it.
-  // Fails closed: only a row that says "not from a suggestion" is unguarded.
-  const guarded = project?.startedFromSuggestion !== false;
 
   const projectTranscript = budgetTranscript(
     toTranscript(projectMessages),
@@ -865,6 +873,7 @@ async function runPhasePass({
       phasePrompt: loadPrompt(phase.promptFile),
       transcript: projectTranscript.turns,
       facts: factsAfter,
+      guarded,
     }
   );
 

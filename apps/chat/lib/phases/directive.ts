@@ -297,9 +297,9 @@ export type PhaseDirectiveInput = {
    */
   openFieldworkTitles?: readonly string[];
   /**
-   * Keys of the stored facts that are only suggestions from market idea finding
-   * (`lib/phases/types.ts::countsAsEstablished`). Keys, never values. Absent or
-   * empty: no paragraph (`suggestedFactLines`).
+   * Keys of the facts market idea finding suggested and the founder has not
+   * stated, stored or deleted (`lib/phases/types.ts::unstatedSuggestions`). Keys,
+   * never values. Absent or empty: no paragraph (`suggestedFactLines`).
    */
   suggestedFactKeys?: readonly string[];
 };
@@ -498,6 +498,14 @@ function fieldworkPlanLines(
  * closed. So the instruction is to ask openly, one fact at a time, and to name
  * the other way in, the facts screen.
  *
+ * IT OUTLIVES THE SUGGESTION. The founder can delete it, and the transcript keeps
+ * what was said about it, so the text never claims that one is still stored.
+ *
+ * A LATER PHASE GETS ANOTHER PARAGRAPH. It cannot record a phase-1 fact, neither
+ * from the chat nor on the facts screen, so an order to ask would be repeated for
+ * ever over an answer that is never kept. What still holds there is that only the
+ * founder's own words are recorded (`./extract.ts::guardedKeys`).
+ *
  * CONDITIONED ON THE LATEST MESSAGE, for the reason `VERDICT_VINTAGE` and
  * `askLine` give. The facts are read before the message being answered is
  * extracted, so on the turn the founder states one of them it is still listed
@@ -506,14 +514,28 @@ function fieldworkPlanLines(
  * Rendered in every branch where the phase is still open, before the turn's one
  * question, which it conditions and does not replace.
  */
-function suggestedFactLines(keys: readonly string[] | undefined): string[] {
-  if (!keys || keys.length === 0) {
-    return [];
+function suggestedFactLines(
+  phase: PhaseDefinition,
+  keys: readonly string[] | undefined
+): string[] {
+  const quoted = (list: readonly string[]) =>
+    list.map((key) => `"${key}"`).join(", ");
+  const here = (keys ?? []).filter((key) => phase.factKeys.includes(key));
+  const elsewhere = (keys ?? []).filter((key) => !phase.factKeys.includes(key));
+  const lines: string[] = [];
+  if (here.length > 0) {
+    lines.push(
+      "",
+      `Market idea finding suggested these facts from public posts, and the founder has not stated them: ${quoted(here)}. This list predates the message you are answering and has not seen it. A suggestion is not evidence and not the founder's view, whether it is still listed or was deleted, so never present one as settled. Unless the founder's latest message already states it, ask them to state each in their own words, from what they have seen or heard themselves, one per turn; if it does, say what it establishes and do not ask for that one again. Do not read a suggestion out and ask them to agree: a "yes" does not count, only their own statement does. They can also enter or correct it themselves on the project's Facts screen.`
+    );
   }
-  return [
-    "",
-    `Market idea finding suggested these facts from public posts: ${keys.map((key) => `"${key}"`).join(", ")}. This list predates the message you are answering and has not seen it. A suggestion is not evidence and not the founder's view, so never present one as settled. Unless the founder's latest message already states it, ask them to state each in their own words, from what they have seen or heard themselves, one per turn; if it does, say what it establishes and do not ask for that one again. Do not read the suggestion out and ask them to agree: a "yes" does not count, only their own statement does. They can also correct it themselves on the project's Facts screen.`,
-  ];
+  if (elsewhere.length > 0) {
+    lines.push(
+      "",
+      `Market idea finding suggested these facts from public posts, and the founder has not stated them: ${quoted(elsewhere)}. This phase does not record them, so do not ask for them here and never present one as settled. Until they are established, this phase records only what the founder says in their own words: ask openly, and do not propose an answer for them to agree to, because a "yes" records nothing.`
+    );
+  }
+  return lines;
 }
 
 function blockedDirective(
@@ -547,7 +569,7 @@ function blockedDirective(
       `This phase has now been judged ${state.attemptCount} times and is still short. Do not re-ask the same question in the same words — that is a deadlock, not persistence. Name the criterion that is blocking, say explicitly that the phase cannot close without it, and offer one concrete way to get that evidence, or one way to reframe the problem so a different answer becomes possible.`
     );
   }
-  lines.push(...suggestedFactLines(suggestedFactKeys));
+  lines.push(...suggestedFactLines(phase, suggestedFactKeys));
   lines.push(...targetLines(target));
   lines.push(...fieldworkPlanLines(state, openFieldworkTitles, true));
   lines.push("", askLine(state.nextQuestion));
@@ -574,7 +596,7 @@ function warnedDirective(
     "",
     "Keep working inside this phase and keep the conversation moving — this is not a refusal. State the weakness above once, in one sentence, the first time it is relevant, and do not treat it as closed. You still may not tell the founder the phase is complete; the gate decides that, not you."
   );
-  lines.push(...suggestedFactLines(suggestedFactKeys));
+  lines.push(...suggestedFactLines(phase, suggestedFactKeys));
   lines.push(...targetLines(target));
   lines.push(
     ...fieldworkPlanLines(
@@ -616,14 +638,14 @@ function openingDirective(input: PhaseDirectiveInput): string[] {
       `${DIRECTIVE_HEADING} — ${phaseLabel(previousPhase)} is closed. The founder is now in ${phaseLabel(phase)}, which has not been judged yet.`,
       "",
       `Open it: one sentence on what phase ${previousPhase.order} established, one sentence on what this phase decides, then the first question of the brief above. Do not reopen phase ${previousPhase.order}.`,
-      ...suggestedFactLines(suggestedFactKeys),
+      ...suggestedFactLines(phase, suggestedFactKeys),
     ];
   }
   return [
     `${DIRECTIVE_HEADING} — ${phaseLabel(phase)}. The gate has not judged this phase yet, so there is nothing to report back and nothing to refuse.`,
     "",
     "Work the brief above: ask one question at a time and wait for the answer. Do not claim the phase is complete and do not advance it — a separate gate decides that after each turn.",
-    ...suggestedFactLines(suggestedFactKeys),
+    ...suggestedFactLines(phase, suggestedFactKeys),
   ];
 }
 

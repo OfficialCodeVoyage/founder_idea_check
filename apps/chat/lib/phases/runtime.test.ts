@@ -988,6 +988,7 @@ describe("runPostTurnPhasePass / the lasting guard of a picked project", () => {
   const established = storedFacts().filter(
     (f) => f.key === "problem_statement" || f.key === "target_user"
   );
+  const another = storedFacts().filter((f) => f.key === "problem_frequency");
   // What the extractor makes of the ASSISTANT's reply.
   const repeated = {
     problem_statement: "Night audit takes hours of manual matching",
@@ -998,9 +999,10 @@ describe("runPostTurnPhasePass / the lasting guard of a picked project", () => {
     {
       what: "both suggestions deleted: every key is still guarded",
       startedFromSuggestion: true,
-      facts: [],
+      facts: another,
       written: [],
       asksForQuotesOf: "EVERY fact",
+      openCriteria: ["problem-statement", "target-user"],
     },
     {
       what: "both established: only the two are guarded",
@@ -1008,6 +1010,7 @@ describe("runPostTurnPhasePass / the lasting guard of a picked project", () => {
       facts: established,
       written: ["problem_intensity"],
       asksForQuotesOf: "problem_statement and target_user",
+      openCriteria: [],
     },
     {
       what: "an ordinary project: nothing is guarded",
@@ -1015,6 +1018,7 @@ describe("runPostTurnPhasePass / the lasting guard of a picked project", () => {
       facts: established,
       written: ["problem_intensity", "problem_statement"],
       asksForQuotesOf: null,
+      openCriteria: [],
     },
   ])("$what", async (c) => {
     getProjectById.mockResolvedValue({
@@ -1052,6 +1056,16 @@ describe("runPostTurnPhasePass / the lasting guard of a picked project", () => {
     } else {
       expect(extractorPrompt()).toContain(`${rule}${c.asksForQuotesOf} word`);
     }
+
+    // The judge said every criterion is met. The gate and the interviewer know
+    // from the mark, too, that nobody has stated the two.
+    const { decision, verdict } = recordGateVerdict.mock.calls[0][0];
+    expect(decision).toBe(c.openCriteria.length > 0 ? "BLOCK" : "PASS");
+    expect(verdict.obstacle?.criterionIds ?? []).toEqual(c.openCriteria);
+    const systemBlock = await buildPhaseSystemBlock({ projectId: PROJECT_ID });
+    expect(systemBlock.includes('a "yes" does not count')).toBe(
+      c.openCriteria.length > 0
+    );
   });
 });
 

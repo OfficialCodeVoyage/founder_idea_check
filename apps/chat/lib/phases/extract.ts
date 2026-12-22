@@ -1,5 +1,5 @@
 import { isDeclinedCall } from "@/lib/ai/refused-reply";
-import { founderWordsFor } from "./founder-words";
+import { extendStatement, founderWordsFor } from "./founder-words";
 import { DOCUMENT_MARKER_NOTE, renderFacts, renderTranscript } from "./gate";
 import {
   countsAsEstablished,
@@ -10,6 +10,7 @@ import {
   type PhaseDefinition,
   SUGGESTED_FACT_KEYS,
   type TranscriptTurn,
+  unstatedSuggestions,
 } from "./types";
 
 export type ExtractRequest = {
@@ -81,15 +82,11 @@ function guardedKeys({
   facts: readonly KnownFact[];
   guarded: boolean;
 }): readonly string[] {
-  if (holdsSuggestion(facts)) {
+  if (unstatedSuggestions(facts, guarded).length > 0) {
     return keys;
   }
   if (!guarded) {
     return [];
-  }
-  const established = new Set(facts.map((fact) => fact.key));
-  if (!SUGGESTED_FACT_KEYS.every((key) => established.has(key))) {
-    return keys;
   }
   const kept: ReadonlySet<string> = new Set(SUGGESTED_FACT_KEYS);
   return keys.filter((key) => kept.has(key));
@@ -112,8 +109,9 @@ const RESTATEMENT_RULE = `
  * other project stays byte for byte what it was.
  *
  * `reconcileFacts` checks in code what this asks for, and stores the quoted
- * words instead of the value. The value still has to be in the founder's
- * language, because the check looks for a word the two share.
+ * words, not the value, unless the value only joins them to what is stored. The
+ * value still has to be in the founder's language, because the check looks for a
+ * word the two share.
  */
 function ownWordsRule(what: string): string {
   return `
@@ -237,13 +235,32 @@ export type FactReconciliation = {
   }[];
 };
 
-/** The fact with the founder's words as its value, or null when it has none. */
+type SkipReason = FactReconciliation["skipped"][number]["why"];
+
+/**
+ * What a guarded key takes: the fact with the founder's words as its value, or
+ * why there is nothing to write. An established statement is extended and never
+ * replaced (`./founder-words.ts::extendStatement`), because the founder says
+ * more about the same problem in every later message.
+ */
 function inFounderWords(
   fact: ExtractedFact,
+  prior: KnownFact | undefined,
   turn: readonly TranscriptTurn[]
-): ExtractedFact | null {
-  const value = founderWordsFor(fact, turn);
-  return value === null ? null : { ...fact, value };
+): ExtractedFact | SkipReason {
+  const words = founderWordsFor(fact, turn);
+  if (words === null) {
+    return "not-stated-by-founder";
+  }
+  if (!(prior && countsAsEstablished(prior))) {
+    return { ...fact, value: words };
+  }
+  const value = extendStatement({
+    stored: prior.value,
+    words,
+    merged: fact.value,
+  });
+  return value === null ? "unchanged" : { ...fact, value };
 }
 
 /**
@@ -267,9 +284,9 @@ function inFounderWords(
  * `guardedKeys`. It is not only the suggested ones: the interviewer repeats the
  * suggestion, and it would come back as `problem_intensity`, or as a new
  * `problem_statement` once the suggested row is deleted. So such a write needs
- * words of the founder's in `turn`, and what is stored is those words, never the
- * extractor's rewrite, which can claim more than they said
- * (`./founder-words`).
+ * words of the founder's in `turn`, and what is stored is those words, never an
+ * extractor's rewrite that claims more than they said (`./founder-words`). A
+ * fact that is already established only grows: the words are joined to it.
  *
  * A suggestion is then replaced before the "unchanged" and confidence tests,
  * because neither applies: its confidence is the system's number, and the
@@ -307,10 +324,10 @@ export function reconcileFacts(
       continue;
     }
     const fact = ownWordsOnly.has(extracted.key)
-      ? inFounderWords(extracted, options.turn)
+      ? inFounderWords(extracted, prior, options.turn)
       : extracted;
-    if (fact === null) {
-      result.skipped.push({ key: extracted.key, why: "not-stated-by-founder" });
+    if (typeof fact === "string") {
+      result.skipped.push({ key: extracted.key, why: fact });
       continue;
     }
     if (!prior) {

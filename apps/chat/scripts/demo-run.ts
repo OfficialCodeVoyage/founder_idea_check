@@ -260,6 +260,7 @@ async function runScenario(name: keyof typeof SCENARIOS) {
       phasePrompt,
       transcript: scenario.turns,
       facts,
+      guarded: false,
     }
   );
 

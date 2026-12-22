@@ -216,7 +216,8 @@ export function groundFact(index: FactIndex, key: string): Grounded {
   }
   const origin = originOf(fact);
   if (origin === "idea-finding") {
-    return { status: "suggested", key, value: fact.value };
+    // One line, so no document can show part of it as something else.
+    return { status: "suggested", key, value: singleLine(fact.value) };
   }
   return {
     status: "established",

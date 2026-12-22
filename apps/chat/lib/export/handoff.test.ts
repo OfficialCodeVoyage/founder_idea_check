@@ -1,5 +1,6 @@
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { pickedProjectName } from "@/lib/idea-name";
 import { PERSONA_ATTRIBUTE_KEYS } from "@/lib/personas/types";
 import type { StoredFact } from "@/lib/phases/context";
 import { PHASES } from "@/lib/phases/definitions";
@@ -91,6 +92,34 @@ describe("buildHandoff — refusal is the fail-closed default", () => {
     );
     expect(outcome.status).toBe("refused");
     expect(outcome.readiness).toMatchObject({ level: "empty", factCount: 0 });
+  });
+
+  it("names a picked project after the founder's market, never after the suggestion", () => {
+    // The name is the export's folder and its headings, printed with no marker.
+    const statement = "Night audit takes hours of matching receipts by hand";
+    const name = pickedProjectName({ market: "hotels", rank: 3 });
+    const outcome = buildHandoff(
+      input({
+        project: { name, instructions: "" },
+        facts: [
+          fact("target_user", "Hotel night auditors", 90),
+          {
+            ...fact("problem_statement", statement, 40),
+            origin: "idea-finding",
+          },
+        ],
+      })
+    );
+
+    expect(name).toBe("Hotels, problem 3");
+    expect(outcome.status).toBe("ready");
+    if (outcome.status === "ready") {
+      expect(outcome.plan.repoName).toBe("hotels-problem-3");
+      const headings = outcome.plan.files
+        .flatMap((file) => file.contents.split("\n"))
+        .filter((line) => line.startsWith("# "));
+      expect(headings.join("\n")).not.toContain("Night audit");
+    }
   });
 
   it("does NOT refuse a project with a single fact — partial is legitimate", () => {

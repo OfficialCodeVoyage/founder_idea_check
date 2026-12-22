@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MAX_EXTRACTED_VALUE } from "@/lib/phases/types";
 import type { SignalSourceId } from "@/lib/signals/types";
+import { oneLine } from "@/lib/utils/one-line";
 import { LaneReportSchema } from "@/tools/platform/research-updates-schema";
 
 /**
@@ -114,14 +115,24 @@ const VerifiedQuoteSchema = PublicTextSchema.extend({
 
 export type VerifiedQuote = z.infer<typeof VerifiedQuoteSchema>;
 
+/**
+ * A statement that becomes a fact of a picked project. A model writes it from
+ * strangers' posts, and it is printed into fact lists where a line is a fact, so
+ * line breaks and control characters become spaces before anything stores it.
+ */
+const StatementSchema = z
+  .string()
+  .transform(oneLine)
+  .pipe(z.string().min(1).max(MAX_EXTRACTED_VALUE));
+
 /** One ranked problem, as a run hands it over to be stored. */
 export const ProblemCandidateSchema = z.object({
   /** 1 is the strongest. Unique in its run. */
   rank: z.number().int().min(1).max(MAX_CANDIDATES),
   /** Becomes the `problem_statement` fact of a picked project. */
-  problemStatement: z.string().trim().min(1).max(MAX_EXTRACTED_VALUE),
+  problemStatement: StatementSchema,
   /** Becomes its `target_user` fact. */
-  targetUser: z.string().trim().min(1).max(MAX_EXTRACTED_VALUE),
+  targetUser: StatementSchema,
   quotes: z.array(VerifiedQuoteSchema).min(MIN_CANDIDATE_QUOTES),
   frequency: LevelSchema,
   intensity: LevelSchema,

@@ -8,8 +8,7 @@ const LEADING_FILLER =
 const TRAILING_PUNCTUATION = /[\s.,;:!?-]+$/;
 
 /**
- * A short project name for an idea: from the founder's own first words, or from
- * the problem statement they picked (`lib/db/idea-finding-queries.ts`). The
+ * A short project name for an idea, from the founder's own first words. The
  * founder can rename the project later, so this only has to be recognisable
  * in the sidebar, never right. Never empty: `project.create` requires a name.
  */
@@ -40,4 +39,22 @@ export function deriveIdeaName(description: string): string {
   const wordSafe =
     lastSpace > MAX_IDEA_NAME_LENGTH / 2 ? cut.slice(0, lastSpace) : cut;
   return `${wordSafe.replace(TRAILING_PUNCTUATION, "")}…`;
+}
+
+/**
+ * The name of a project started from a problem candidate: "Hotels, problem 3".
+ *
+ * From the market, which the founder typed, and NEVER from the candidate's
+ * statement. A name is printed without a marker, as the title of every screen and
+ * the heading and folder of the export, so a statement there would be a
+ * suggestion that no longer says it is one (ADR-0007).
+ */
+export function pickedProjectName({
+  market,
+  rank,
+}: {
+  market: string;
+  rank: number;
+}): string {
+  return `${deriveIdeaName(market)}, problem ${rank}`;
 }

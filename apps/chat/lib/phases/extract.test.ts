@@ -390,6 +390,65 @@ describe("reconcileFacts — only the founder's words replace a suggestion", () 
     ).toEqual(repeated);
   });
 
+  describe("a fact the founder has already stated", () => {
+    const STORED =
+      "Night audit takes me three hours a night matching receipts by hand";
+    const SAID = "the night audit is done by a temp at weekends";
+    const stated: KnownFact[] = [
+      { key: "problem_statement", value: STORED, confidence: 80 },
+      { key: "target_user", value: "Night auditors", confidence: 80 },
+    ];
+    const reconcile = (value: string, said = SAID, existing = stated) =>
+      reconcileFacts(existing, [fact("problem_statement", value, 80, said)], {
+        guarded: true,
+        turn: turnOf(said),
+      });
+
+    it.each([
+      {
+        what: "adds the new words when the extractor kept only those",
+        value: "The night audit is done by a temp at weekends",
+        stored: `${STORED}. ${SAID}`,
+      },
+      {
+        what: "takes the extractor's sentence when it only joins the two",
+        value:
+          "Night audit takes me three hours a night matching receipts by hand, and is done by a temp at weekends",
+        stored:
+          "Night audit takes me three hours a night matching receipts by hand, and is done by a temp at weekends",
+      },
+      {
+        what: "adds the words when the sentence says something nobody said",
+        value: `${STORED}, and a temp at weekends loses receipts`,
+        stored: `${STORED}. ${SAID}`,
+      },
+      {
+        what: "adds the words when the sentence turns the statement round",
+        value: `${STORED}, but never with a temp at weekends`,
+        stored: `${STORED}. ${SAID}`,
+      },
+    ])("$what", ({ value, stored }) => {
+      const result = reconcile(value);
+
+      expect(result.updates.map((f) => f.value)).toEqual([stored]);
+    });
+
+    it("is left as it is when the new words add nothing, or do not fit", () => {
+      const nothingNew = "yes, the night audit takes hours";
+      const full = `Night audit ${"x".repeat(1960)}`;
+
+      for (const result of [
+        reconcile("Night audit takes hours", nothingNew),
+        reconcile(SAID, SAID, [{ ...stated[0], value: full }, stated[1]]),
+      ]) {
+        expect(result.updates).toEqual([]);
+        expect(result.skipped).toEqual([
+          { key: "problem_statement", why: "unchanged" },
+        ]);
+      }
+    });
+  });
+
   it("guards a project that holds a suggestion even when the caller does not", () => {
     const result = reconcileFacts(suggested, [
       fact("problem_statement", SUGGESTION, 95, SUGGESTION),

@@ -101,10 +101,12 @@ said it. Such a row is stored but never counted as established. The extraction u
 (`lib/db/fact-upsert.ts::PROJECT_FACT_UPSERT_SET`) turns it into `extracted` when the founder's own words replace it, and
 leaves the other two origins as they are. See ADR-0007.
 
-One function writes the value: `lib/db/idea-finding-queries.ts::pickCandidate`. In one transaction it creates the project,
-adds the two suggestions (`problem_statement` and `target_user`, confidence 40), points the candidate at the project and
-sets `Project.startedFromSuggestion`. That mark is what keeps the assistant from turning the suggestions into facts later
-(`lib/phases/extract.ts::guardedKeys`). It is a column on the project, not a lookup of `ProblemCandidate.pickedProjectId`,
+One function writes the value: `lib/db/idea-finding-queries.ts::pickCandidate`. In one transaction it creates the project
+(named after the run's market and the candidate's rank, "Hotels, problem 3"), adds the two suggestions
+(`problem_statement` and `target_user`, confidence 40, each on one line), points the candidate at the project and sets
+`Project.startedFromSuggestion`. That mark is what keeps the assistant from turning the suggestions into facts later: the
+extractor, the gate and the interviewer each read it (`lib/phases/types.ts::unstatedSuggestions`,
+`lib/phases/extract.ts::guardedKeys`). It is a column on the project, not a lookup of `ProblemCandidate.pickedProjectId`,
 because deleting the run deletes the candidate and must not lift the guard, and because the founder can delete both
 suggestions and leave no trace of them among the facts. Every other way to create a project leaves it false, and nothing
 changes it afterwards.

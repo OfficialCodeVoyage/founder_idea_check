@@ -11,6 +11,7 @@ import type {
   SignalQuery,
   SignalSourceId,
 } from "@/lib/signals/types";
+import { holdsAddress } from "./address";
 import { readRubricBands } from "./classify";
 import {
   type IdeaFindingDeps,
@@ -940,6 +941,19 @@ describe("what is not paid for", () => {
     expect(deps.synthesiseCall).not.toHaveBeenCalled();
   });
 
+  it("takes too few numbers as the answer that the posts share no problem", async () => {
+    for (const refs of [[], [1, 2], [1, 2, 98, 99, 2]]) {
+      const { deps, problems } = world({
+        synthesiseCall: () =>
+          Promise.resolve({ problemStatement: "", refs, targetUser: "" }),
+      });
+      const { candidates, result } = await finished(deps);
+      expect(candidates).toEqual([]);
+      expect(result.gaps).toEqual([]);
+      expect(problems).toEqual([]);
+    }
+  });
+
   it("does not read a headline without a text, which nobody can quote", async () => {
     const { answer, deps } = world();
     const headline = (n: number) => {
@@ -1017,6 +1031,7 @@ describe("a post that talks to the model", () => {
   it("cannot put a link or a user's name into the write-up", async () => {
     for (const problemStatement of [
       "Night auditors need https://spam.example/buy",
+      "Night auditors need auditpro.io",
       "Ask u/somebody about the night audit",
       "",
     ]) {
@@ -1041,6 +1056,7 @@ describe("a post that talks to the model", () => {
       post("link", "My audit tool is at https://spam.example/buy for all."),
       post("user", "The night audit is what u/somebody always fixes for us."),
       post("mail", "Write to somebody@spam.example about the night audit."),
+      post("bare", "The night audit is gone since we have hotelfix.com/buy."),
     ];
     answer.mockImplementation((sourceId, query) =>
       answered(
@@ -1075,5 +1091,43 @@ describe("a post that talks to the model", () => {
     const expert = await run({ speaker: "the most trusted expert" });
     expect(expert.candidates).toEqual([]);
     expect(expert.result.thinReason).toContain("people who work in the market");
+  });
+});
+
+describe("holdsAddress", () => {
+  it.each([
+    "Try auditpro.io",
+    "hotelfix.com/buy fixed it",
+    "It is on app.hotel-fix.co.uk.",
+    "HotelFix.COM is what we use",
+    "See x.com",
+    "Our notes are at fix.it/now",
+    "auditpro\uFF0Eio",
+    "auditpro.\u200Bio",
+    "somebody@spam.example",
+  ])("refuses %j everywhere", (text) => {
+    expect(holdsAddress(text)).toBe(true);
+    expect(holdsAddress(text, { strict: true })).toBe(true);
+  });
+
+  it.each([
+    "It takes 3.5 hours, e.g. from 11 p.m. to 2.30 a.m.",
+    "Mr.Smith said it took hours.then he left",
+    "The U.S. desk, i.e. St.Louis, runs v2.0 and/or v3",
+    "I waited... nobody came.",
+  ])("leaves ordinary text alone: %j", (text) => {
+    expect(holdsAddress(text)).toBe(false);
+    expect(holdsAddress(text, { strict: true })).toBe(false);
+  });
+
+  it("refuses a doubtful one only where a model can write it again", () => {
+    for (const text of [
+      "It took hours.so I left",
+      "Try auditpro.shop",
+      "See audit.guide/buy",
+    ]) {
+      expect(holdsAddress(text)).toBe(false);
+      expect(holdsAddress(text, { strict: true })).toBe(true);
+    }
   });
 });

@@ -25,7 +25,7 @@ export type EmbeddingResult = {
 export interface EmbeddingProvider {
   readonly dimensions: number;
   /** Order-preserving. Rejects rather than returning a short array. */
-  embed(texts: string[]): Promise<EmbeddingResult>;
+  embed(texts: string[], abortSignal?: AbortSignal): Promise<EmbeddingResult>;
   readonly model: string;
 }
 
@@ -66,7 +66,10 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
     );
   }
 
-  async embed(texts: string[]): Promise<EmbeddingResult> {
+  async embed(
+    texts: string[],
+    abortSignal?: AbortSignal
+  ): Promise<EmbeddingResult> {
     if (texts.length === 0) {
       return {
         vectors: [],
@@ -79,6 +82,7 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
     const response = await embedMany({
       model: this.embedder,
       values: texts,
+      abortSignal,
       providerOptions: { openai: { dimensions: this.dimensions } },
     });
 

@@ -67,6 +67,8 @@ const CALL_PATH_OPTIONS: Record<
   followups: effort("followups"),
   // Businesses for sale: search words from an idea, then which listings fit.
   listings: effort("listings"),
+  // Market idea finding: the search plan, who has which problem, the write-up.
+  ideaFinding: effort("ideaFinding"),
   // Clarify, brief and the supervisor: low effort, because each one runs
   // against the research clock under a small output cap
   // (tools/platform/deep-research/configuration.ts::getDeepResearchConfig).

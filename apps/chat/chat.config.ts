@@ -37,6 +37,9 @@ const config = defineConfig({
   features: {
     attachments: false, // needs Vercel Blob; re-enable when storage is wired
     parallelResponses: true,
+    // Market idea finding. Off until its screens and its first paid run are done
+    // (docs/specs/market-idea-finding.md, build order 6 and 7).
+    ideaFinding: false,
   },
   legal: {
     minimumAge: 13,
@@ -115,6 +118,8 @@ const config = defineConfig({
       extract: "claude-haiku-5-5",
       // Matches businesses for sale to an idea (lib/listings/match.ts).
       listings: "claude-haiku-5-5",
+      // Finds problems in public posts about a market (lib/idea-finding/run.ts).
+      ideaFinding: "claude-haiku-5-5",
       pdf: "claude-sonnet-5-5",
       chatImageCompatible: "claude-haiku-5-5",
     },

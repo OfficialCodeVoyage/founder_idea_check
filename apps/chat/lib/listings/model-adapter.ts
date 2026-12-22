@@ -1,18 +1,11 @@
-import { generateText, type LanguageModel, Output } from "ai";
-import type { z } from "zod";
-import {
-  generateReportingUsage,
-  LENIENT_SCHEMA_OPTIONS,
-  type UsageSink,
-} from "../phases/model-adapters";
+import type { LanguageModel } from "ai";
+import type { ModelCall } from "../ai/model-call";
+import { createStructuredCall } from "../ai/structured-call";
+import type { UsageSink } from "../phases/model-adapters";
 import { MatchOutputSchema } from "./match";
-import type { ListingModelCall } from "./model-call";
 import { PlanOutputSchema } from "./plan";
 
-/**
- * THE ONLY FILE HERE THAT CALLS A MODEL. No tools on either call: the text they
- * read is written by strangers, and all it can influence is the reply.
- */
+/** The two model calls of a scan, for `./scan.ts::runListingScan`. */
 
 /**
  * A ceiling, not a target: a full batch where every listing fits is about 3,000
@@ -31,26 +24,18 @@ export function createListingModelCalls({
    */
   getModel: () => Promise<LanguageModel>;
   onUsage?: UsageSink;
-}): { planCall: ListingModelCall; matchCall: ListingModelCall } {
-  const structuredCall =
-    <T>(functionId: string, schema: z.ZodType<T>): ListingModelCall =>
-    async ({ system, prompt, abortSignal }) => {
-      const model = await getModel();
-      return await generateReportingUsage(onUsage, functionId, () =>
-        generateText({
-          model,
-          system,
-          prompt,
-          abortSignal,
-          maxOutputTokens: MAX_OUTPUT_TOKENS,
-          output: Output.object({ schema }),
-          providerOptions: LENIENT_SCHEMA_OPTIONS,
-          experimental_telemetry: { isEnabled: true, functionId },
-        })
-      );
-    };
+}): { planCall: ModelCall; matchCall: ModelCall } {
+  const shared = { getModel, maxOutputTokens: MAX_OUTPUT_TOKENS, onUsage };
   return {
-    planCall: structuredCall("listings-plan", PlanOutputSchema),
-    matchCall: structuredCall("listings-match", MatchOutputSchema),
+    planCall: createStructuredCall({
+      ...shared,
+      functionId: "listings-plan",
+      schema: PlanOutputSchema,
+    }),
+    matchCall: createStructuredCall({
+      ...shared,
+      functionId: "listings-match",
+      schema: MatchOutputSchema,
+    }),
   };
 }

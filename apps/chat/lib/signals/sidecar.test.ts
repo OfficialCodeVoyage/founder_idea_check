@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ARCTIC_SHIFT, HACKERNEWS, WEB_KEYLESS } from "./providers";
 import {
   classifySidecarStatus,
+  createSidecarCommunityCheck,
   createSidecarSignalFetcher,
   normalizeFailureKind,
   parseSignalResponse,
@@ -309,5 +310,81 @@ describe("createSidecarSignalFetcher", () => {
     if (!outcome.ok) {
       expect(outcome.failure.kind).toBe("schema-drift");
     }
+  });
+});
+
+describe("createSidecarCommunityCheck", () => {
+  const check = (reply: () => Promise<Response>) => {
+    const fetchImpl = vi.fn((..._: Parameters<typeof fetch>) => reply());
+    const run = createSidecarCommunityCheck({
+      baseUrl: "http://sidecar.test/",
+      fetchImpl,
+      token: "secret",
+    });
+    return { fetchImpl, run };
+  };
+
+  it("sends the names with the token and hands the answers on", async () => {
+    const communities = [
+      {
+        name: "hotels",
+        reason: null,
+        status: "kept",
+        subreddit: "hotels",
+        subscribers: 34_771,
+      },
+    ];
+    const { fetchImpl, run } = check(() =>
+      Promise.resolve(
+        jsonResponse({ communities, ok: true, source_id: "arctic-shift" })
+      )
+    );
+    expect(await run(["hotels"])).toEqual({ communities, ok: true });
+    fetchImpl.mockResolvedValueOnce(
+      jsonResponse({
+        communities,
+        ok: true,
+        retry_after_seconds: 20,
+        source_id: "arctic-shift",
+      })
+    );
+    expect(await run(["hotels"])).toEqual({
+      communities,
+      ok: true,
+      retryAfterSeconds: 20,
+    });
+
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe("http://sidecar.test/v1/communities");
+    expect(init?.body).toBe(JSON.stringify({ names: ["hotels"] }));
+    expect(init?.headers).toMatchObject({ authorization: "Bearer secret" });
+  });
+
+  it("never answers a fault with an empty list", async () => {
+    const kindOf = async (reply: () => Promise<Response>) => {
+      const outcome = await check(reply).run(["hotels"]);
+      return outcome.ok ? "ok" : outcome.failure.kind;
+    };
+    expect(
+      await kindOf(() =>
+        Promise.resolve(
+          jsonResponse({
+            detail: "Reddit is not enabled for this deployment.",
+            kind: "disabled",
+            ok: false,
+            source_id: "arctic-shift",
+          })
+        )
+      )
+    ).toBe("disabled");
+    expect(
+      await kindOf(() => Promise.resolve(jsonResponse({ ok: true })))
+    ).toBe("schema-drift");
+    expect(await kindOf(() => Promise.resolve(jsonResponse({}, 500)))).toBe(
+      "unavailable"
+    );
+    expect(await kindOf(() => Promise.reject(new Error("refused")))).toBe(
+      "unavailable"
+    );
   });
 });

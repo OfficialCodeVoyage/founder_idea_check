@@ -184,6 +184,12 @@ function createAiSchema<G extends GatewayType>(g: G) {
          * `extract` has one: it is a judgement call, tunable on its own.
          */
         listings: gatewayModelId<G>(),
+        /**
+         * Market idea finding (`lib/idea-finding/`): plans the search, reads
+         * public posts for problems and writes up what they share. Three calls,
+         * one knob: `lib/idea-finding/run.ts` makes up to 23 of them a run.
+         */
+        ideaFinding: gatewayModelId<G>(),
         pdf: gatewayModelId<G>(),
         chatImageCompatible: gatewayModelId<G>(),
       })
@@ -355,11 +361,18 @@ export const featuresConfigObjectSchema = z.object({
     .boolean()
     .default(true)
     .describe("Send one message to multiple models simultaneously"),
+  ideaFinding: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Find problems in a market from public posts (needs the research sidecar and OPENAI_API_KEY)"
+    ),
 });
 
 export const FEATURES_DEFAULTS = {
   attachments: false,
   parallelResponses: true,
+  ideaFinding: false,
 };
 
 export const featuresConfigSchema =

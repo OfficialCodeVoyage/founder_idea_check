@@ -199,8 +199,17 @@ export const IdeaFindingResultSchema = z.object({
   lanes: z.array(LaneReportSchema),
   /** Only what a candidate quotes. Everything else that was read is not kept. */
   quotedSignals: z.array(QuotedSignalSchema),
-  /** Items that were fetched and not read, because a run reads the newest. */
+  /**
+   * Items that were fetched and not read, because a run reads only so many: the
+   * newest of each source, and of those the closest to what was searched for.
+   */
   leftOut: z.number().int().nonnegative(),
+  /**
+   * What the run missed and neither a lane nor a community says: searches that
+   * failed beside others that answered, posts whose AI call failed. Whole
+   * sentences for the founder, empty when nothing was missed.
+   */
+  gaps: z.array(z.string().min(1)),
   /** Why there are fewer candidates than usual, for the founder. Else null. */
   thinReason: z.string().min(1).nullable(),
 });

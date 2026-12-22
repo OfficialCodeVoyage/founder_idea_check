@@ -422,6 +422,17 @@ function ownPassages({ signal, kind }: RunSignal): string[] {
   return PLACEHOLDER_TITLE.test(title) ? [text] : [title, text];
 }
 
+/**
+ * PURE. Can any of its words ever be quoted? Asked before a run pays to read it:
+ * a bare headline or a signal that names no thread can support no candidate.
+ */
+export function isQuotable(read: RunSignal): boolean {
+  return (
+    PublicTextSchema.safeParse({ ...read.signal, community: read.community })
+      .success && ownPassages(read).some((passage) => passage.trim() !== "")
+  );
+}
+
 function hasQuoteLength(text: string): boolean {
   return text.length >= MIN_QUOTE_CHARS && text.length <= MAX_QUOTE_CHARS;
 }

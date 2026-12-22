@@ -65,8 +65,9 @@ One awaited server action runs all of it, as for listings: no stages, lease or p
     name its thread, so without it two comments in one thread would pass the two-thread rule.
   - near-duplicates of different threads or people are merged only when their words are the same, so that two people with
     one complaint are not counted once.
-  - quoted lines (starting with ">") are cut from comments, recent posts and HN story text read with `tags: "story"`,
-    so a quoted complaint is not the quoter's. Reddit's removal notices are not words either.
+  - quotes are cut from comments, recent posts and HN story text read with `tags: "story"`, so a quoted complaint is
+    not the quoter's. On HN a quote is a line that starts with ">"; on Reddit it goes on from such a line to the next
+    blank line, and a spoiler line (">!text!<") is not one. Reddit's removal notices are not words either.
 - **Pace:** the archive is asked one call at a time, the engine waits out the lane's cool-down (20–60 s; a failed read
   says how long in `retry_after_seconds`) and stops
   asking after 150 s; communities it did not reach are listed. The whole run ends within about five minutes.

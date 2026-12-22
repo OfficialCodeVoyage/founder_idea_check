@@ -265,10 +265,13 @@ subreddit name in a keyword-free read; dates it cannot bound a window with).
 HN comment's link does not name its story. It reaches the app as
 `DemandSignal.threadId` and is absent, not null, everywhere else.
 
-**Quoted lines** (starting with ">") are cut from a comment, from a recent post's text
-and from a Hacker News story's text read with `tags: "story"`, so a complaint quoted to
-be answered is not counted as the quoter's; a comment with nothing else is left out. A
-line that only contains ">" stays.
+**Quotes** are cut from a comment, from a recent post's text and from a Hacker News
+story's text read with `tags: "story"`, so a complaint quoted to be answered is not
+counted as the quoter's; a comment with nothing else is left out. A quote starts at a
+line that starts with ">"; a line that only contains ">" stays. On Reddit it goes on to
+the next blank line, as its markdown reads it, and a spoiler line (">!text!<") is the
+author's own and stays. On Hacker News it is the one line, since a single line break
+separates paragraphs there.
 
 **Removal notices** ("[removed]", "[deleted]", "[deleted by user]", "[ Removed by
 Reddit ]" and its longer forms, whatever the case or spacing) are not words in these

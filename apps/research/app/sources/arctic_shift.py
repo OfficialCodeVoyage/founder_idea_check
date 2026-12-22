@@ -62,7 +62,7 @@ from ..errors import (
 )
 from ..http import ARCTIC_SHIFT_LIMITER, RateLimiter, get_json
 from ..schema import SourceItem
-from ..text.quoting import without_quotes
+from ..text.quoting import without_reddit_quotes
 from ..text.relevance import PreparedQuery, token_overlap_relevance
 from .base import SourceDescriptor, SourceQuery
 
@@ -505,9 +505,9 @@ def _is_placeholder(text: str) -> bool:
 
 
 def _own_words(text: str) -> str:
-    """PURE. A decoded text without the lines it quotes, or "" when what is left
-    only says that words were taken down."""
-    words = without_quotes(text)
+    """PURE. A decoded text without what it quotes, or "" when what is left only
+    says that words were taken down."""
+    words = without_reddit_quotes(text)
     return "" if _is_placeholder(words) else words
 
 

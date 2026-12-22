@@ -370,7 +370,7 @@ In `sources/arctic_shift.py::ArcticShiftSource.fetch` a client-side timeout is a
 
 ### SWEEP-F61 — Quoted lines are read as the author's own by the reads without the new options
 **Raised:** 2026-12-21, `feat/idea-sidecar-261221`, review of the sidecar reads. **Status:** OPEN (low)
-`sources/arctic_shift.py::parse_posts` without `recent` (the keyword search) and `sources/hackernews.py::parse_hits` without `tags` (the story search) keep lines starting with ">". Comments, recent posts and stories read with `tags: "story"` cut them (`text/quoting.py::without_quotes`). The story search without `tags` also decodes entities before it strips tags (`_strip_html`), so a typed "<" can cut words out of a story's text.
+`sources/arctic_shift.py::parse_posts` without `recent` (the keyword search) and `sources/hackernews.py::parse_hits` without `tags` (the story search) keep lines starting with ">". Comments, recent posts and stories read with `tags: "story"` cut them (`text/quoting.py::without_quotes` for Hacker News; `without_reddit_quotes` for Reddit, where a quote runs on to the next blank line, so those lines stay in the keyword search too). The story search without `tags` also decodes entities before it strips tags (`_strip_html`), so a typed "<" can cut words out of a story's text.
 **Clearing condition:** the two searches are decided.
 
 <!-- Entry shape:

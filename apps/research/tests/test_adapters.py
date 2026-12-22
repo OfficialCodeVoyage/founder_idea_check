@@ -2232,6 +2232,28 @@ class TestQuotedLines:
         assert [(item.body, item.snippet) for item in tagged] == [(own, own)]
         assert "three hours" in untagged[0].body
 
+    def test_a_reddit_quote_goes_on_to_the_next_blank_line(self, monkeypatch):
+        body = (
+            "Agreed on one thing.\n&gt; The night audit takes\n"
+            "four hours and I hate every minute\n\nNot for me."
+        )
+        items = _read(monkeypatch, _Archive({"data": [_comment_row(body=body)]}))
+        assert [item.body for item in items] == ["Agreed on one thing.\n\nNot for me."]
+
+    def test_a_reddit_spoiler_line_is_the_authors_own(self, monkeypatch):
+        body = "&gt;!The night audit is why I quit.!&lt;\nNo regrets."
+        items = _read(monkeypatch, _Archive({"data": [_comment_row(body=body)]}))
+        assert [item.body for item in items] == [
+            ">!The night audit is why I quit.!<\nNo regrets."
+        ]
+
+    def test_a_hacker_news_quote_is_its_own_line_and_no_more(self, monkeypatch):
+        hit = _comment_hit(
+            comment_text="&gt; The night audit takes me three hours.<p>Ours takes five."
+        )
+        items, _ = _hn_fetch(monkeypatch, {"tags": "comment"}, {"hits": [hit]})
+        assert [item.body for item in items] == ["Ours takes five."]
+
     def test_a_reddit_comment_keeps_only_its_own_words(self, monkeypatch):
         rows = [
             _comment_row(

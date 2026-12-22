@@ -15,6 +15,7 @@ import { MIN_FACT_CONFIDENCE } from "@/lib/phases/extract";
 import { SUGGESTED_FACT_KEYS } from "@/lib/phases/types";
 import { db } from "./client";
 import {
+  chat,
   ideaFindingRun,
   problemCandidate,
   project,
@@ -273,9 +274,12 @@ export async function getPickedCandidate({
  *
  * ONE PROJECT PER CANDIDATE, however often and however fast it is picked. The
  * row lock makes a second pick wait for the first, and Postgres then hands it
- * the row as the first one left it, with the project set. `created: false` says
- * the project was there already, so the caller opens it and sends no first
- * message. If that project has been deleted since, the next pick makes a new one.
+ * the row as the first one left it, with the project set. If that project has been
+ * deleted since, the next pick makes a new one.
+ *
+ * `hasChat` says whether its first chat was held, which "the project was there
+ * already" does not: when the answer to a first pick is lost on the way, the
+ * project exists and nothing was ever sent to it.
  *
  * The quotes are not read, so quotes that no longer parse do not stop a pick.
  */
@@ -285,7 +289,7 @@ export async function pickCandidate({
 }: {
   candidateId: string;
   userId: string;
-}): Promise<{ projectId: string; created: boolean } | null> {
+}): Promise<{ projectId: string; hasChat: boolean } | null> {
   try {
     return await db.transaction(async (tx) => {
       const [candidate] = await tx
@@ -312,7 +316,13 @@ export async function pickCandidate({
         return null;
       }
       if (candidate.pickedProjectId) {
-        return { created: false, projectId: candidate.pickedProjectId };
+        const projectId = candidate.pickedProjectId;
+        const chats = await tx
+          .select({ id: chat.id })
+          .from(chat)
+          .where(and(eq(chat.projectId, projectId), eq(chat.userId, userId)))
+          .limit(1);
+        return { hasChat: chats.length > 0, projectId };
       }
 
       const now = new Date();
@@ -349,7 +359,7 @@ export async function pickCandidate({
         .update(problemCandidate)
         .set({ pickedProjectId: projectId })
         .where(eq(problemCandidate.id, candidateId));
-      return { created: true, projectId };
+      return { hasChat: false, projectId };
     });
   } catch (error) {
     console.error("Failed to pick problem candidate in database", error);

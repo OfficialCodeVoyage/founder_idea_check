@@ -23,8 +23,8 @@ export type PickProblemCandidateResult =
   /** `features.ideaFinding` is off. */
   | { status: "disabled" }
   | { status: "not-found" }
-  /** `created` false: it was picked before, and that project is still there. */
-  | { status: "picked"; projectId: string; created: boolean };
+  /** `hasChat`: it was picked before, and its first chat has been held. */
+  | { status: "picked"; projectId: string; hasChat: boolean };
 
 /** Creates the project of a pick. Sends nothing to a chat and spends nothing. */
 export async function pickProblemCandidate({

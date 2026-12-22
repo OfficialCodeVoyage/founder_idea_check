@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -109,6 +110,7 @@ export function IdeaStart({
   const { data: session, isPending: isSessionPending } = useSession();
   const isSignedIn = Boolean(session?.user);
   const startIdeaTest = useStartIdeaTest(chatId);
+  const router = useRouter();
   const isMobile = useIsMobile();
 
   const hasText = description.trim().length > 0;
@@ -130,13 +132,24 @@ export function IdeaStart({
     } catch (error) {
       startingRef.current = false;
       setIsStarting(false);
-      toast.error(
-        error instanceof IdeaNotStartedError
-          ? error.message
-          : "Could not create a project for this idea. Try again."
-      );
+      if (!(error instanceof IdeaNotStartedError)) {
+        toast.error("Could not create a project for this idea. Try again.");
+        return;
+      }
+      const { message, projectId } = error;
+      if (projectId === null) {
+        toast.error(message);
+        return;
+      }
+      toast.info(message, {
+        action: {
+          label: "Open the project",
+          onClick: () => router.push(`/project/${projectId}`),
+        },
+        duration: 10_000,
+      });
     }
-  }, [description, isSignedIn, pick, startIdeaTest]);
+  }, [description, isSignedIn, pick, router, startIdeaTest]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

@@ -2308,3 +2308,56 @@ class TestAHangingArchive:
             read()
         assert "stays paused" in second.value.detail
         assert len(asked) == 1
+
+
+# ── A REMOVAL NOTICE IS NOT ANYBODY'S WORDS. ─────────────────────────────────
+
+_NOTICES = [
+    "[removed]",
+    "[deleted]",
+    "[deleted by user]",
+    "[Deleted By User]",
+    "[ Removed by Reddit ]",
+    "[removed  by reddit]",
+    "[ Removed by Reddit in response to a copyright notice. ]",
+    "[ removed ]",
+]
+
+
+class TestRemovalNotices:
+    def _posts(self, monkeypatch, *rows):
+        return _read(
+            monkeypatch,
+            _Archive({"data": list(rows)}),
+            _recent_query(_recent_options(kind="posts")),
+        )
+
+    @pytest.mark.parametrize("notice", _NOTICES)
+    def test_is_not_a_comment(self, monkeypatch, notice):
+        assert _read(monkeypatch, _Archive({"data": [_comment_row(body=notice)]})) == []
+
+    @pytest.mark.parametrize("notice", _NOTICES)
+    @pytest.mark.parametrize("text", ["", "[removed]", "[ Removed by Reddit ]", "> a quote"])
+    def test_a_post_with_nothing_else_is_dropped_not_called_drift(
+        self, monkeypatch, notice, text
+    ):
+        assert self._posts(monkeypatch, _arctic_row(title=notice, selftext=text)) == []
+
+    @pytest.mark.parametrize("notice", _NOTICES)
+    def test_is_not_a_posts_text(self, monkeypatch, notice):
+        [item] = self._posts(monkeypatch, _arctic_row(title="Night audit", selftext=notice))
+        assert (item.body, item.snippet) == ("", "Night audit")
+
+    def test_is_not_a_posts_title_when_the_text_survived(self, monkeypatch):
+        row = _arctic_row(title="[ Removed by Reddit ]", selftext="It takes hours.")
+        row["subreddit"] = "hotels"
+        [item] = self._posts(monkeypatch, row)
+        assert (item.title, item.snippet) == ("Post in r/hotels", "It takes hours.")
+        assert item.title_is_context is True
+        # The made-up title matched the query "hotels"; the text does not.
+        assert item.relevance_hint == 0.0
+
+    def test_words_that_only_contain_a_notice_are_kept(self, monkeypatch):
+        words = "[removed] by my manager, he said. Then the audit took hours [deleted]"
+        [item] = _read(monkeypatch, _Archive({"data": [_comment_row(body=words)]}))
+        assert item.body == words

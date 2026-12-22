@@ -363,6 +363,16 @@ The archive's README names that message; `sources/arctic_shift.py::_is_overload`
 In `sources/arctic_shift.py::ArcticShiftSource.fetch` a client-side timeout is an ordinary failure: the next subreddit, and the next search, ask a hanging archive again. The lane's 25 s limit bounds one call, not the ones after it. The new reads pause on it.
 **Clearing condition:** the search treats `errors.py::SourceTimeout` as it treats the archive's own timeout.
 
+### SWEEP-F60 — The Reddit keyword search returns removal notices as a person's words
+**Raised:** 2026-12-21, `feat/idea-sidecar-261221`, review of the sidecar reads. **Status:** OPEN (medium)
+`sources/arctic_shift.py::parse_posts` without `recent` keeps "[removed]" as a snippet and "[deleted by user]" or "[ Removed by Reddit ]" as a title, so deep research can cite a removed post. The keyword-free reads drop them (`::_is_placeholder`); the search was left alone so that a request without the new options answers as before.
+**Clearing condition:** the search applies the same rule, with a case for it.
+
+### SWEEP-F61 — Quoted lines are read as the author's own in post and story text
+**Raised:** 2026-12-21, `feat/idea-sidecar-261221`, review of the sidecar reads. **Status:** OPEN (low)
+`sources/arctic_shift.py::parse_posts` without `recent`, and `sources/hackernews.py::parse_hits` (the story search, with or without `tags: "story"`), keep lines starting with ">". Comments and recent posts cut them (`text/quoting.py::without_quotes`). Market idea finding will read HN stories with `tags: "story"`, so a quote check there can pass on somebody else's words.
+**Clearing condition:** story text read with `tags: "story"` goes through `without_quotes` before the engine quotes it (market idea finding, PR 5), and the two searches are decided.
+
 <!-- Entry shape:
 ### SWEEP-F1 — <one-line title>
 **Raised:** YYYY-MM-DD, <branch / context>. **Status:** OPEN

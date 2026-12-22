@@ -493,8 +493,22 @@ def _rows(payload: Any, url: str) -> list:
     return rows
 
 
-#: What the archive holds in place of words that were taken down.
-_TAKEN_DOWN = frozenset({"[removed]", "[deleted]"})
+#: What stands where words were taken down, with spaces and case removed:
+#: "[removed]", "[deleted]", "[deleted by user]" and "[ Removed by Reddit ]" with
+#: its longer forms ("... in response to a copyright notice.").
+_PLACEHOLDER = re.compile(r"\[(?:removed|deleted|deletedbyuser|removedbyreddit[^\]]*)\]")
+
+
+def _is_placeholder(text: str) -> bool:
+    """PURE. Is the whole of `text` such a notice, however spaced or cased?"""
+    return _PLACEHOLDER.fullmatch("".join(text.split()).lower()) is not None
+
+
+def _own_words(text: str) -> str:
+    """PURE. A decoded text without the lines it quotes, or "" when what is left
+    only says that words were taken down."""
+    words = without_quotes(text)
+    return "" if _is_placeholder(words) else words
 
 
 def parse_posts(
@@ -503,26 +517,34 @@ def parse_posts(
     """PURE. Archive rows -> SourceItems, with no author to discard.
 
     `recent` (a keyword-free read) also names each post's thread, decodes
-    Reddit's `&amp;` entities, leaves out the lines a text quotes and drops the
-    placeholder a removed text leaves.
+    Reddit's `&amp;` entities, leaves out the lines a text quotes and never takes
+    a removal notice for words: a post with nothing else is dropped, and one that
+    kept its text but not its title is titled for its community.
     """
     rows = _rows(payload, url)
 
     items: list[SourceItem] = []
+    # Rows with what a citation needs: tells a changed shape from nothing to read.
+    citable = 0
     for row in rows:
         if not isinstance(row, dict):
             continue
         title = str(row.get("title") or "").strip()
         selftext = str(row.get("selftext") or "").strip()
+        post_id = str(row.get("id") or "").strip()
+        subreddit = str(row.get("subreddit") or "").strip()
+        citable += bool(post_id and subreddit and isinstance(row.get("title"), str))
+        untitled = False
         if recent:
-            title, selftext = html.unescape(title), without_quotes(html.unescape(selftext))
-            if selftext in _TAKEN_DOWN:
-                selftext = ""
+            title, selftext = html.unescape(title), _own_words(html.unescape(selftext))
+            if _is_placeholder(title):
+                if not selftext:
+                    continue
+                # A notice is not a title, and the app drops a signal without one.
+                title, untitled = f"Post in r/{subreddit}", True
         if not (title or selftext):
             continue
 
-        post_id = str(row.get("id") or "").strip()
-        subreddit = str(row.get("subreddit") or "").strip()
         if not (post_id and subreddit):
             # Without both there is no citable permalink, and an uncitable
             # finding is worse than a missing one — it renders with citation
@@ -550,16 +572,19 @@ def parse_posts(
                     "score": int(row.get("score") or 0),
                     "comments": int(row.get("num_comments") or 0),
                 },
-                relevance_hint=token_overlap_relevance(prepared, f"{title} {selftext}"),
+                relevance_hint=token_overlap_relevance(
+                    prepared, selftext if untitled else f"{title} {selftext}"
+                ),
                 why_relevant="Reddit thread (archived)",
                 snippet=(selftext or title)[:500],
                 metadata={},
                 # The fullname form a comment's `link_id` has, so a post and the
                 # comments under it share one value.
                 thread_id=f"t3_{post_id.removeprefix('t3_')}" if recent else None,
+                title_is_context=untitled,
             )
         )
-    if recent and rows and not items:
+    if recent and rows and not citable:
         log.warning("Arctic Shift returned %d posts, none usable: %s", len(rows), url)
         raise SourceSchemaDrift("the archive's posts had none of the fields a citation needs")
     return items
@@ -589,8 +614,8 @@ def parse_comments(payload: Any, prepared: PreparedQuery, url: str) -> list[Sour
         if not (comment_id and post_id and subreddit and isinstance(raw, str)):
             continue
         citable += 1
-        body = without_quotes(html.unescape(raw))
-        if not body or body in _TAKEN_DOWN:
+        body = _own_words(html.unescape(raw))
+        if not body:
             continue
         published_at, confidence = _iso_from_epoch(row.get("created_utc"))
 

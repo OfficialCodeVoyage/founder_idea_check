@@ -269,6 +269,14 @@ HN comment's link does not name its story. It reaches the app as
 text, so a complaint quoted to be answered is not counted as the quoter's; a comment
 with nothing else is left out. A line that only contains ">" stays.
 
+**Removal notices** ("[removed]", "[deleted]", "[deleted by user]", "[ Removed by
+Reddit ]" and its longer forms, whatever the case or spacing) are not words in these
+reads. A recent post whose title is one and whose text is empty or one is dropped; if
+its text survived, it is titled "Post in r/name".
+
+The keyword search and Hacker News story text still carry quoted lines and notices as
+they come (`.planning/DEFERRED-BY-BLOCKER.md`, SWEEP-F60 and F61).
+
 **Comments** (both sources) carry the words of the comment alone in `snippet`. The
 `title` is the story's on Hacker News and "Comment in r/name" on Reddit, so it is not
 the author's words, and near-duplicates are compared on the text alone. Hacker News

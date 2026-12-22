@@ -233,7 +233,8 @@ profile (`u_…`) is refused. The community check (`POST /v1/communities`) sends
 subreddit search per proposed name, at most ten names and forty seconds a call, asks
 for `display_name`, `subscribers` and `over18` only, and stops at a 429, a timeout or
 a 403. In these two, a request the archive never answered and its "Query timed out"
-count as timeouts too.
+count as timeouts too. Neither returns quoted lines or the notice left where words were
+taken down.
 
 **What this does not settle.** The archive republishes Reddit users' posts. Reddit's
 own terms, not Arctic Shift's, govern that content, and this review did not assess

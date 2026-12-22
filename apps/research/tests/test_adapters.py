@@ -2192,3 +2192,57 @@ class TestADroppedConnection:
             )
         assert "newest comments of r/hotels" in caught.value.detail
         assert "https://" not in caught.value.detail
+
+
+# ── A QUOTED COMPLAINT IS NOT THE QUOTER'S. ──────────────────────────────────
+
+
+class TestQuotedLines:
+    OWN = "That is not my experience. Rooms > $40 sell fine here."
+
+    def test_a_hacker_news_comment_keeps_only_its_own_words(self, monkeypatch):
+        quoting = (
+            "<i>&gt; The night audit takes me three hours.</i><p>"
+            "  &gt;&gt; and nobody cares<p>"
+            "That is not my experience. Rooms &gt; $40 sell fine here."
+        )
+        items, _ = _hn_fetch(
+            monkeypatch, {"tags": "comment"}, {"hits": [_comment_hit(comment_text=quoting)]}
+        )
+        assert [(item.body, item.snippet) for item in items] == [(self.OWN, self.OWN)]
+
+    def test_a_hacker_news_comment_of_only_quotes_is_left_out_not_called_drift(
+        self, monkeypatch
+    ):
+        hit = _comment_hit(comment_text="&gt; The night audit takes me three hours.")
+        items, _ = _hn_fetch(monkeypatch, {"tags": "comment"}, {"hits": [hit]})
+        assert items == []
+
+    def test_a_reddit_comment_keeps_only_its_own_words(self, monkeypatch):
+        rows = [
+            _comment_row(
+                id="a",
+                body="&gt; The night audit takes me three hours.\n\n"
+                "That is not my experience. Rooms &gt; $40 sell fine here.",
+            ),
+            _comment_row(id="b", body="&gt; The night audit takes me three hours."),
+        ]
+        items = _read(monkeypatch, _Archive({"data": rows}))
+        assert [(item.body, item.snippet) for item in items] == [(self.OWN, self.OWN)]
+
+    def test_a_recent_posts_text_keeps_only_its_own_words(self, monkeypatch):
+        rows = [
+            _arctic_row(
+                id="a",
+                title="Is it just us?",
+                selftext="> The night audit takes me three hours.\n\nOurs takes five.",
+            ),
+            _arctic_row(id="b", title="A quote and nothing else", selftext="> three hours"),
+        ]
+        items = _read(
+            monkeypatch, _Archive({"data": rows}), _recent_query(_recent_options(kind="posts"))
+        )
+        assert [(item.body, item.snippet) for item in items] == [
+            ("Ours takes five.", "Ours takes five."),
+            ("", "A quote and nothing else"),
+        ]

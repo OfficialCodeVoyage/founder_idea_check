@@ -33,6 +33,7 @@ from urllib.parse import urlencode
 from ..errors import SourceBadOption, SourceSchemaDrift
 from ..http import get_json
 from ..schema import SourceItem
+from ..text.quoting import without_quotes
 from ..text.relevance import (
     LOW_SIGNAL_QUERY_TOKENS,
     PreparedQuery,
@@ -670,14 +671,16 @@ def parse_hits(
 def parse_comments(payload: object, query: str, limit: int) -> list[SourceItem]:
     """PURE. Turns an Algolia response of COMMENTS into SourceItems.
 
-    The title is the story's and the snippet is the comment alone. A comment with
-    no words, no id or no story is left out: without its story, two comments of
-    one thread would later count as two threads. When there are hits and not one
-    of them is usable, that is a changed API shape and not an empty result.
+    The title is the story's and the snippet is the comment alone, without the
+    lines it quotes (`without_quotes`). A comment with no words of its own, no id
+    or no story is left out: without its story, two comments of one thread would
+    later count as two threads. When there are hits and not one of them has an id,
+    a story and a text, that is a changed API shape and not an empty result.
     """
     hits = _hits(payload)
     prepared = PreparedQuery(query)
     items: list[SourceItem] = []
+    complete = 0
 
     for hit in hits:
         if not isinstance(hit, dict):
@@ -686,6 +689,10 @@ def parse_comments(payload: object, query: str, limit: int) -> list[SourceItem]:
         story_id = str(hit.get("story_id") or "").strip()
         text = _comment_text(str(hit.get("comment_text") or ""))
         if not (object_id and story_id and text):
+            continue
+        complete += 1
+        text = without_quotes(text)
+        if not text:
             continue
 
         title = _HN_PREFIXES.sub("", str(hit.get("story_title") or "")).strip()
@@ -712,7 +719,7 @@ def parse_comments(payload: object, query: str, limit: int) -> list[SourceItem]:
         if len(items) >= limit:
             break
 
-    if hits and not items:
+    if hits and not complete:
         raise SourceSchemaDrift(
             f"HN Algolia returned {len(hits)} comment hits and none had an objectID, a "
             "story_id and comment_text together."

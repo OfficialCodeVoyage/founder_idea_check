@@ -265,6 +265,10 @@ subreddit name in a keyword-free read; dates it cannot bound a window with).
 HN comment's link does not name its story. It reaches the app as
 `DemandSignal.threadId` and is absent, not null, everywhere else.
 
+**Quoted lines** (starting with ">") are cut from a comment and from a recent post's
+text, so a complaint quoted to be answered is not counted as the quoter's; a comment
+with nothing else is left out. A line that only contains ">" stays.
+
 **Comments** (both sources) carry the words of the comment alone in `snippet`. The
 `title` is the story's on Hacker News and "Comment in r/name" on Reddit, so it is not
 the author's words, and near-duplicates are compared on the text alone. Hacker News

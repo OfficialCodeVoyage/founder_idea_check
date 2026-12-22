@@ -61,6 +61,7 @@ from ..errors import (
 )
 from ..http import ARCTIC_SHIFT_LIMITER, RateLimiter, get_json
 from ..schema import SourceItem
+from ..text.quoting import without_quotes
 from ..text.relevance import PreparedQuery, token_overlap_relevance
 from .base import SourceDescriptor, SourceQuery
 
@@ -498,7 +499,8 @@ def parse_posts(
     """PURE. Archive rows -> SourceItems, with no author to discard.
 
     `recent` (a keyword-free read) also names each post's thread, decodes
-    Reddit's `&amp;` entities and drops the placeholder a removed text leaves.
+    Reddit's `&amp;` entities, leaves out the lines a text quotes and drops the
+    placeholder a removed text leaves.
     """
     rows = _rows(payload, url)
 
@@ -509,7 +511,7 @@ def parse_posts(
         title = str(row.get("title") or "").strip()
         selftext = str(row.get("selftext") or "").strip()
         if recent:
-            title, selftext = html.unescape(title), html.unescape(selftext)
+            title, selftext = html.unescape(title), without_quotes(html.unescape(selftext))
             if selftext in _TAKEN_DOWN:
                 selftext = ""
         if not (title or selftext):
@@ -563,8 +565,8 @@ def parse_comments(payload: Any, prepared: PreparedQuery, url: str) -> list[Sour
     """PURE. Archive comment rows -> SourceItems.
 
     A comment has no title of its own, so it is named for its community, and its
-    relevance and snippet come from its body alone. One whose words were taken
-    down is left out. Rows of which not one has the fields a permalink needs are
+    relevance and snippet come from its body alone, without the lines it quotes.
+    One with no words of its own, or whose words were taken down, is left out. Rows of which not one has the fields a permalink needs are
     a changed shape, not an empty community.
     """
     rows = _rows(payload, url)
@@ -583,7 +585,7 @@ def parse_comments(payload: Any, prepared: PreparedQuery, url: str) -> list[Sour
         if not (comment_id and post_id and subreddit and isinstance(raw, str)):
             continue
         citable += 1
-        body = html.unescape(raw).strip()
+        body = without_quotes(html.unescape(raw))
         if not body or body in _TAKEN_DOWN:
             continue
         published_at, confidence = _iso_from_epoch(row.get("created_utc"))

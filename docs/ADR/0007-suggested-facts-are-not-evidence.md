@@ -31,6 +31,8 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
   (`apps/chat/lib/phases/founder-words.ts`). The quoted evidence must stand in the founder's own message, not the
   assistant's (case, outer punctuation and an ellipsis aside), and share a telling word with the extractor's value. Words
   of agreement, quantity and filler are not telling, so "yes, that is exactly the problem" states nothing.
+  A question states nothing either ("does it hit other hotels?"). When the extractor returns a fact twice, the one in
+  the founder's words is kept, whatever its confidence.
 - What a guarded project stores is the founder's quoted words, not the extractor's rewrite, so a fact never claims more
   than was said. The upsert then changes `idea-finding` to `extracted`. Correct on the facts screen makes the fact the
   founder's.

@@ -1,6 +1,7 @@
 import type { ModelCall } from "@/lib/ai/model-call";
 import { isDeclinedCall } from "@/lib/ai/refused-reply";
 import { TimeLimitError, withTimeLimit } from "@/lib/utils/time-limit";
+import { findCommonDomains } from "./address";
 import { classifySignals, type PainPoint } from "./classify";
 import { clusterThemes } from "./cluster";
 import {
@@ -497,7 +498,9 @@ async function runSteps(
         ),
       onProblem: start("synthesise"),
     },
-    { market, themes }
+    // From everything that came back, not only what was read: whether a name is
+    // common does not depend on what the posts are about.
+    { commonDomains: findCommonDomains(found), market, themes }
   );
 
   start("rank");

@@ -123,11 +123,15 @@ step that fails ends the run with its name and a reason, and what part of a step
   and the levels beside it come from the same reading. Fewer than 3 valid numbers
   mean "not one problem": that is an answer and not a failed call, and it is read before the texts. At most 6 quotes are
   kept.
-- **No addresses:** a statement or a target user with a web address, an e-mail address or a user's name is not used, and a
-  quote with one is dropped (`address.ts::holdsAddress`). A bare domain counts ("auditpro.io", "hotelfix.com/buy"), by a
-  list of the plausible endings. An ending that is also a word ("hours.so I left", "auditpro.shop") is refused in the two
-  texts, which can become facts and which the model wrote, and in a quote only with a path after it. The price: in the
-  hotels market a sentence that says "Booking.com" cannot be quoted, so classify is told to choose another one.
+- **No addresses** (`address.ts`): a statement or a target user with a web address, an e-mail address or a user's name is
+  not used, and a quote with one is dropped. A bare domain counts ("auditpro.io", "hotelfix.com/buy"), by a list of the
+  plausible endings. An ending that is also a word ("hours.so I left", "auditpro.shop") is refused in the two texts, which
+  can become facts and which the model wrote, and in a quote only with a path after it.
+- **A site many people name can be quoted:** in a quote, and only there, a bare domain without a path is allowed when at
+  least three threads of the run name it ("Booking.com" for hotels), because a name many people use is not one person's
+  advert (`address.ts::findCommonDomains`). Threads are counted, not mentions, in the texts that `uniqueSignals` left,
+  without case or "www."; a title, a link or an e-mail address names no site. The statement and the target user stay
+  strict: the model is told to write "Booking". A quote is plain text and is never made a link.
 - **What a run may say.** "No problem was found" needs 50 signals read (a starting value, like `RELEVANCE_MIN`). With
   fewer, `thinReason` says how little was read and that this is no finding. It is also never said when the model saw a
   problem in an answer that could not be used: `thinReason` then says in how many posts. When no post came back and a source failed, the

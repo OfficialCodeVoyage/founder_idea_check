@@ -84,7 +84,7 @@ For each, give in this order:
   - "vendor": sells or promotes a product or service to this market.
   - "unclear": the post does not say. Never guess from the name of the community.
 - pain: the problem in one plain English sentence of under 25 words, only what the post says. No names of people and no links.
-- span: the words that show the problem, copied exactly as they stand, in the language of the post: one whole sentence of ${MIN_QUOTE_CHARS} to ${MAX_QUOTE_CHARS} characters from "text", or from "title" when it has one. Never from "thread". Never shorten, correct or join words. Choose a sentence without a web address, an e-mail address or a user's name: one that holds any cannot be used.
+- span: the words that show the problem, copied exactly as they stand, in the language of the post: one whole sentence of ${MIN_QUOTE_CHARS} to ${MAX_QUOTE_CHARS} characters from "text", or from "title" when it has one. Never from "thread". Never shorten, correct or join words. Choose a sentence without a link, an e-mail address or a user's name: one that holds any cannot be used. The bare name of a well-known site, such as "Booking.com", is fine.
 - levels: what the post shows for each question below, a whole number from 1 to 5. Leave a question out when the post does not show it: that is not a 1. "workarounds" is the third question and "wtp" the fourth.
 
 ${rubric}`;

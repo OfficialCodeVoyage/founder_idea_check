@@ -11,7 +11,11 @@ import type {
   SignalQuery,
   SignalSourceId,
 } from "@/lib/signals/types";
-import { holdsAddress } from "./address";
+import {
+  findCommonDomains,
+  holdsAddress,
+  holdsUnquotableAddress,
+} from "./address";
 import { readRubricBands } from "./classify";
 import {
   type IdeaFindingDeps,
@@ -1032,6 +1036,7 @@ describe("a post that talks to the model", () => {
     for (const problemStatement of [
       "Night auditors need https://spam.example/buy",
       "Night auditors need auditpro.io",
+      "Night auditors lose hours to Booking.com",
       "Ask u/somebody about the night audit",
       "",
     ]) {
@@ -1072,6 +1077,41 @@ describe("a post that talks to the model", () => {
     );
   });
 
+  it("is quoted with the name of a site only when people in three threads use it", async () => {
+    const { answer, deps } = world();
+    const posts = [
+      post("b1", "The night audit never matches what Booking.com sent us."),
+      post("b2", "Every night audit I fix the rates that booking.com changed."),
+      post("b3", "Our audit takes hours because of WWW.Booking.com refunds."),
+      // Three texts of one seller, in one thread.
+      ...["is what you need", "saves you hours", "is now cheaper"].map(
+        (claim, index) =>
+          post(`ad${index}`, `For the night audit auditpro.io ${claim}.`, {
+            threadId: "t3_ad",
+          })
+      ),
+      // One text pasted into three threads.
+      ...["c1", "c2", "c3"].map((id) =>
+        post(id, "The night audit does itself since we have nightbot.io here.")
+      ),
+      post("one", "The night audit is why we pay for hotelfix.com today."),
+      post("path", "The night audit guide is at booking.com/partner?ref=me."),
+    ];
+    answer.mockImplementation((sourceId, query) =>
+      answered(
+        sourceId,
+        query.sourceOptions?.["arctic-shift"]?.kind === "comments" ? posts : []
+      )
+    );
+    const { candidates } = await finished(deps);
+    expect(candidates[0].quotes.map(({ text }) => text).sort()).toEqual(
+      posts
+        .slice(0, 3)
+        .map(({ snippet }) => snippet)
+        .sort()
+    );
+  });
+
   it("cannot score itself off the scale or name a new kind of speaker", async () => {
     const run = async (claim: { speaker?: string; levels?: object }) => {
       const { deps } = withAttack();
@@ -1094,20 +1134,25 @@ describe("a post that talks to the model", () => {
   });
 });
 
-describe("holdsAddress", () => {
+describe("an address in a text", () => {
+  const NONE: ReadonlySet<string> = new Set();
+  const COMMON: ReadonlySet<string> = new Set(["booking.com"]);
+
   it.each([
     "Try auditpro.io",
     "hotelfix.com/buy fixed it",
     "It is on app.hotel-fix.co.uk.",
     "HotelFix.COM is what we use",
     "See x.com",
+    "Try hotelfix.com- it works",
+    "www.hotelfix.example",
     "Our notes are at fix.it/now",
     "auditpro\uFF0Eio",
     "auditpro.\u200Bio",
     "somebody@spam.example",
   ])("refuses %j everywhere", (text) => {
     expect(holdsAddress(text)).toBe(true);
-    expect(holdsAddress(text, { strict: true })).toBe(true);
+    expect(holdsUnquotableAddress(text, NONE)).toBe(true);
   });
 
   it.each([
@@ -1118,7 +1163,7 @@ describe("holdsAddress", () => {
     "I do it from 11 p.m.to 2 a.m.at the desk",
   ])("leaves ordinary text alone: %j", (text) => {
     expect(holdsAddress(text)).toBe(false);
-    expect(holdsAddress(text, { strict: true })).toBe(false);
+    expect(holdsUnquotableAddress(text, NONE)).toBe(false);
   });
 
   it("refuses a doubtful one only where a model can write it again", () => {
@@ -1127,8 +1172,58 @@ describe("holdsAddress", () => {
       "Try auditpro.shop",
       "See audit.guide/buy",
     ]) {
-      expect(holdsAddress(text)).toBe(false);
-      expect(holdsAddress(text, { strict: true })).toBe(true);
+      expect(holdsUnquotableAddress(text, NONE)).toBe(false);
+      expect(holdsAddress(text)).toBe(true);
+    }
+  });
+
+  it.each([
+    "Booking.com takes 18%.",
+    "Is it Booking.com?",
+    "Expedia/Booking.com: both do it",
+    "It is on www.BOOKING.com/ for all",
+  ])("lets a common name through in a quote, never in a write-up: %j", (text) => {
+    expect(holdsUnquotableAddress(text, COMMON)).toBe(false);
+    expect(holdsAddress(text)).toBe(true);
+  });
+
+  it.each([
+    "booking.com/partner",
+    "booking.com//partner",
+    "booking.com?ref=me",
+    "https://booking.com",
+    "ftp://booking.com",
+    "me@booking.com",
+    "u/somebody likes Booking.com",
+    "booking.com.auditpro.io",
+    "my-booking.com",
+    "my_booking.com",
+    "Booking.com and auditpro.io",
+  ])("refuses more than a common name in a quote: %j", (text) => {
+    expect(holdsUnquotableAddress(text, COMMON)).toBe(true);
+  });
+
+  it("does not take links, mailboxes and titles for people who name a site", () => {
+    const naming = (snippets: string[]) =>
+      findCommonDomains(
+        snippets.map((snippet, index) => ({
+          signal: {
+            snippet,
+            threadId: `t3_${index}`,
+            title: "Auditpro.io",
+          },
+        }))
+      );
+    expect(naming(["auditpro.io", "Auditpro.IO!", "www.auditpro.io"])).toEqual(
+      new Set(["auditpro.io"])
+    );
+    for (const other of [
+      "https://auditpro.io",
+      "me@auditpro.io",
+      "auditpro.io/buy",
+      "It works",
+    ]) {
+      expect(naming(["auditpro.io", "auditpro.io", other])).toEqual(NONE);
     }
   });
 });

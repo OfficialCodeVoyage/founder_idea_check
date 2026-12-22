@@ -5,12 +5,18 @@
  * PURE.
  */
 
-const MARKED = /https?:|www\.|@|\bu\/\w/i;
+/** A full link, an e-mail address or a user's name. */
+const LINKED = /https?:|:\/\/|@|\bu\/\w/i;
 
-/** Words with dots between them, and what follows a slash: "app.example.com/buy". */
+/** Words with dots between them, "app.example.com", and what follows at once. */
 const DOTTED =
-  /[\p{L}\p{N}][\p{L}\p{N}-]*(?:\.[\p{L}\p{N}][\p{L}\p{N}-]*)+(?<path>\/[^\s/])?/gu;
+  /[\p{L}\p{N}][\p{L}\p{N}-]*(?:\.[\p{L}\p{N}][\p{L}\p{N}-]*)+(?=(?<rest>(?:[/\\?#:]\S*)?))/gu;
 const LETTER = /\p{L}/u;
+/** "/buy", "?ref=me" and ":8080", but not the "?" that ends a question. */
+const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
+/** What makes the words behind it part of a link, a mailbox or another name. */
+const JOINED_BEFORE = /(?:\/\/|[@_])$/;
+const WWW = /^www\./;
 /** Zero-width and other format characters, which hide an address from a pattern. */
 const INVISIBLE = /\p{Cf}/gu;
 
@@ -33,39 +39,110 @@ const DOUBTFUL_ENDINGS: ReadonlySet<string> = new Set(
   )
 );
 
-/**
- * `strict` also refuses what is only probably an address. For a statement and a
- * target user, which a model wrote and can write again; not for a quote, where it
- * would drop people's ordinary words.
- */
-export function holdsAddress(
-  text: string,
-  { strict = false }: { strict?: boolean } = {}
-): boolean {
-  // NFKC, so that a full-width full stop or @ is one.
-  const plain = text.normalize("NFKC").replace(INVISIBLE, "");
-  if (MARKED.test(plain)) {
-    return true;
-  }
-  for (const { 0: run, groups } of plain.matchAll(DOTTED)) {
-    const hasPath = groups?.path !== undefined;
-    const labels = run.split("/")[0].toLowerCase().split(".");
-    for (const [index, ending] of labels.entries()) {
-      const name = labels[index - 1];
-      if (name === undefined) {
+type Domain = {
+  /** In lower case and without "www.". */
+  name: string;
+  /** The name alone: no path, and no part of a link or a mailbox. */
+  isBare: boolean;
+  /** Only probably a domain: it can also be two sentences without a space. */
+  isDoubtful: boolean;
+};
+
+/** NFKC, so that a full-width full stop or @ is one. */
+function toPlain(text: string): string {
+  return text.normalize("NFKC").replace(INVISIBLE, "");
+}
+
+function readDomains(plain: string): Domain[] {
+  return Array.from(plain.matchAll(DOTTED)).flatMap((match) => {
+    const run = match[0].toLowerCase();
+    const hasPath = LETTER_OR_NUMBER.test(match.groups?.rest ?? "");
+    let isCertain = WWW.test(run);
+    let isDoubtful = false;
+    const labels = run.split(".");
+    for (const [index, label] of labels.entries()) {
+      const before = labels[index - 1];
+      if (before === undefined) {
         continue;
       }
+      // No ending has a hyphen: "hotelfix.com- it works".
+      const [ending] = label.split("-");
       // "e.g.", "a.m." and "3.5" have a single letter or a number before the dot.
-      const isNamed = name.length > 1 && LETTER.test(name);
-      const isDoubtful = isNamed && DOUBTFUL_ENDINGS.has(ending);
-      if (
-        SITE_ENDINGS.has(ending) ||
-        (isDoubtful && (strict || hasPath)) ||
-        (isNamed && strict && hasPath && LETTER.test(ending))
-      ) {
-        return true;
+      const isNamed = before.length > 1 && LETTER.test(before);
+      const isAlsoAWord = isNamed && DOUBTFUL_ENDINGS.has(ending);
+      isCertain ||= SITE_ENDINGS.has(ending) || (isAlsoAWord && hasPath);
+      isDoubtful ||= isAlsoAWord || (isNamed && hasPath && LETTER.test(ending));
+    }
+    return isCertain || isDoubtful
+      ? [
+          {
+            isBare: !(
+              hasPath || JOINED_BEFORE.test(plain.slice(0, match.index))
+            ),
+            isDoubtful: !isCertain,
+            name: run.replace(WWW, ""),
+          },
+        ]
+      : [];
+  });
+}
+
+/**
+ * For a statement and a target user: also refuses what is only probably an
+ * address, because a model wrote the text and the text can become a fact.
+ */
+export function holdsAddress(text: string): boolean {
+  const plain = toPlain(text);
+  return LINKED.test(plain) || readDomains(plain).length > 0;
+}
+
+/**
+ * For a quote. Lets through what is only probably an address, or it would drop
+ * people's ordinary words, and the bare name of a site in `commonDomains`.
+ */
+export function holdsUnquotableAddress(
+  text: string,
+  commonDomains: ReadonlySet<string>
+): boolean {
+  const plain = toPlain(text);
+  return (
+    LINKED.test(plain) ||
+    readDomains(plain).some(
+      ({ name, isBare, isDoubtful }) =>
+        !(isDoubtful || (isBare && commonDomains.has(name)))
+    )
+  );
+}
+
+const MIN_THREADS_TO_BE_COMMON = 3;
+
+/**
+ * The sites whose bare name people use in at least three threads, as hotels do
+ * with "Booking.com": a name many use is not one person's advert.
+ *
+ * THREADS ARE COUNTED, NOT MENTIONS, because an advert can be posted again and
+ * again in one. Only a post's text is read, not its title: a comment carries the
+ * title of its story, and `./score.ts::uniqueSignals`, which has to come first,
+ * tells copies of one post by the text. A link or a mailbox names no site.
+ */
+export function findCommonDomains(
+  signals: readonly { signal: { snippet: string; threadId?: string } }[]
+): ReadonlySet<string> {
+  const threads = new Map<string, Set<string>>();
+  for (const { signal } of signals) {
+    if (signal.threadId === undefined) {
+      continue;
+    }
+    for (const { name, isBare } of readDomains(toPlain(signal.snippet))) {
+      if (isBare) {
+        const naming = threads.get(name) ?? new Set();
+        threads.set(name, naming.add(signal.threadId));
       }
     }
   }
-  return false;
+  return new Set(
+    [...threads]
+      .filter(([, naming]) => naming.size >= MIN_THREADS_TO_BE_COMMON)
+      .map(([name]) => name)
+  );
 }

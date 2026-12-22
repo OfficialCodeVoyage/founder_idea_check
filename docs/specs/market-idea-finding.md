@@ -104,8 +104,9 @@ step that fails ends the run with its name and a reason, and what part of a step
 - **What can never be quoted is not read:** a bare headline or a signal without a thread is dropped before the embeddings
   (`verify-quote.ts::isQuotable`). Most HN stories are links and go here.
 - **One complaint once:** before anything is classified, `score.ts::uniqueSignals` keeps one signal for each url and one
-  for each text of its own (the title only where there is no text), without case or punctuation. One person's post in
-  three communities is one signal.
+  for each run of words, without case or punctuation: a post's title and text together, a comment's text alone (its
+  title says where it was said). Text with no words is nobody's copy. One person's post in three communities is one
+  signal; four posts whose text is "Title says it all." under four titles stay four.
 - **Relevance:** `text-embedding-3-small` via `lib/embeddings/provider.ts::getEmbeddingProvider`. A signal is kept when
   `max(cosineSimilarity(signal, query_i)) >= RELEVANCE_MIN` (start 0.35, set from the hotels QA run). Word overlap is
   not enough: of the first 10 HN comments for "hotel front desk software", 2 were on topic. A zero vector or one of
@@ -168,20 +169,41 @@ in the source.
   stand in `text` after `norm` (NFKC, straight quotes, collapsed whitespace, case kept), starting and ending at a word
   boundary as `Intl.Segmenter` sees words, so also in Japanese, Chinese and Thai. The first place they stand decides.
 - **Whose words:** `text` is the title or the text of a post or story, each on its own, and the text alone for a comment.
-  A title is its author's words only when the post has text of its own: when the text is empty, only a link, or the title
-  again (the sidecar fills it that way), the post may be a headline somebody else wrote and nothing in it can be quoted.
-  Never quotable: a line that starts with ">", the sidecar's "Post in r/…" title, and a signal with no thread, no web url
-  or another source.
-- **The sentence:** `Intl.Segmenter` sentences. A line break ends one, unless the line has no end mark and the next goes
-  on in lower case or in a script with no case. A full stop before a lower-case letter ends one too, which the segmenter
-  alone does not do, so that a post typed with no capitals can be quoted; not after a number or an ellipsis. A full stop
-  after "Mr.", "St.", "vs.", "mgr.", a single letter and the like ends none. In a snippet at the sidecar's 500-character
-  cut the last, unfinished sentence is unusable, and only that one.
+  A title is its author's words only when the post has text of its own. Links (bare, `www.`, markdown, images, `<…>`),
+  HTML entities and invisible characters are no text, nor is a line of up to 3 words beside a link ("Source: …"), nor
+  the title again, with or without its links. Such a post may be a headline somebody else wrote: nothing in it can be
+  quoted. Never quotable: a line that starts with ">" unless it is a spoiler (">!text!<", the author's own), a sentence
+  that runs across such a line, the sidecar's "Post in r/…" title, and a signal with no thread, no web url or another
+  source.
+- **A title that runs on:** when the title ends in ":", ";", ",", a dash or "…", or the text starts with "…", or a
+  capitalised title has no end mark and the text starts in lower case, neither the title nor the sentence that finishes
+  it can be quoted.
+- **Where a sentence ends:** THE RULE IS TO JOIN WHEN IT IS NOT CERTAIN. Showing more is harmless; showing less can drop
+  a "not" and turn the meaning round. Only ".", "!", "?" and "。！？" end a sentence. A line break, a blank line, ";",
+  ":" and a dash end nothing. For the Latin marks all of this must also hold:
+  - a new sentence visibly starts: a capital, or a letter of a script without capitals. In a text typed wholly without
+    capitals ("I" aside), any letter;
+  - it is no pause ("..." or "…"), and stands outside brackets and quote marks; an odd number of straight double quotes
+    joins everything from the first to the last;
+  - it is in no list, and under no line that ends in ":" (both until a blank line followed by ordinary text);
+  - what it ends is more than one word ("Do. Not. Ever."), and no "!" sits on a capitalised word in mid-sentence, which
+    may be a name ("Yahoo!");
+  - a full stop does not follow a listed abbreviation, a single letter, a short capitalised word ("Co", "Inc"), a word
+    without a vowel ("Ltd", "hrs") or the number of a list item.
+- **The 500-character cut:** in a snippet of 500 characters or more only what stands before the last certain sentence end
+  is usable, and an unclosed bracket or quote mark holds everything after it.
+- **Words:** an edge between a letter and "." or "_" also counts ("night.The", "_the audit_"); never one between two
+  letters.
 - **Length:** the sentences must be 20–300 chars as well. Longer is dropped, never cut.
 
 A failing quote is dropped, never repaired; a candidate left with fewer than 3 is dropped and counted in `thinReason`.
 Url, date and source come from the signal, so every link was fetched in this run; quoted signals stay on the run so the
 check can be replayed.
+
+**Where the rule cannot tell**, and a sentence can be shown without what came before it: in lower-case text, an unlisted
+abbreviation with a vowel ("equip.") or a name ("yahoo!"); unmarked items under a colon, separated by blank lines; a
+fragment after a full sentence ("We will not. Ever. Want that."); and a title with no end mark that the text's first
+sentence, capitalised, goes on from.
 
 ## Data model (PR 3, migration `0057`; CHECKs hand-written per `.claude/rules/db.md`)
 The stored shapes are zod schemas in `lib/idea-finding/types.ts`, parsed on read and before the write.

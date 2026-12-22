@@ -130,6 +130,7 @@ describe("scoreCandidate", () => {
 
   it("counts one complaint once, in however many communities it was posted", () => {
     const signal = (url: string, snippet: string, title = "Night audit") => ({
+      kind: "post" as const,
       signal: { snippet, title, url },
     });
     const complaint = signal("https://x.test/1", "Our audit takes all night.");
@@ -152,6 +153,35 @@ describe("scoreCandidate", () => {
         otherBare,
       ])
     ).toEqual([complaint, another, bare, otherBare]);
+
+    // Posts whose text says nothing are told apart by their titles.
+    const titled = [
+      signal("https://x.test/7", "Title says it all.", "Audits take all night"),
+      signal("https://x.test/8", "title says it all", "Rates never match"),
+      signal("https://x.test/9", ".", "Phones never stop"),
+      signal("https://x.test/10", "...", "Keys go missing"),
+    ];
+    expect(uniqueSignals(titled)).toEqual(titled);
+
+    // A comment's title says where it was said, and two wordless ones are two.
+    const comment = (url: string, snippet: string, title: string) => ({
+      ...signal(url, snippet, title),
+      kind: "comment" as const,
+    });
+    const said = comment("https://x.test/11", "Same here, all night.", "One");
+    const saidAgain = comment(
+      "https://x.test/12",
+      "same here all night",
+      "Two"
+    );
+    const wordless = comment("https://x.test/13", "...", "One");
+    const alsoWordless = comment("https://x.test/14", "?", "One");
+
+    expect(uniqueSignals([said, saidAgain, wordless, alsoWordless])).toEqual([
+      said,
+      wordless,
+      alsoWordless,
+    ]);
   });
 
   it("orders by score, threads, communities and the newest quote, and keeps ten", () => {

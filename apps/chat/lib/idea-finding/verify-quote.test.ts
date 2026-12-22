@@ -140,6 +140,144 @@ describe("verifyQuote", () => {
       "Every month we lose roughly 10",
       "Every month we lose roughly 10% of it.",
     ],
+    [
+      "a company's full stop",
+      "We would never trust Acme Inc. software for the night audit.",
+      "software for the night audit",
+      "We would never trust Acme Inc. software for the night audit.",
+    ],
+    [
+      "units",
+      "We would never rent 300 sq. ft. rooms without a better booking tool.",
+      "rooms without a better booking tool",
+      "We would never rent 300 sq. ft. rooms without a better booking tool.",
+    ],
+    [
+      "a mark in brackets",
+      "We do not (really!) need a better night audit tool here.",
+      "need a better night audit tool here",
+      "We do not (really!) need a better night audit tool here.",
+    ],
+    [
+      "a mark in quote marks",
+      'Nobody ever asked "why?" about the night audit taking hours.',
+      "about the night audit taking hours",
+      'Nobody ever asked "why?" about the night audit taking hours.',
+    ],
+    [
+      "a list",
+      "I do not need:\n- a better night audit tool\n- more staff",
+      "a better night audit tool",
+      "I do not need:\n- a better night audit tool\n- more staff",
+    ],
+    [
+      "a list of sentences",
+      "Here is what we do not need.\n- More dashboards.\n- More night audit logins.",
+      "More night audit logins",
+      "Here is what we do not need.\n- More dashboards.\n- More night audit logins.",
+    ],
+    [
+      "a price on the next line",
+      "We would never pay\n$40 a month for a night audit tool.",
+      "a month for a night audit tool",
+      "We would never pay\n$40 a month for a night audit tool.",
+    ],
+    [
+      "a spoiler line",
+      "We do not\n>!ever!<\nneed a better night audit tool.",
+      "need a better night audit tool",
+      "We do not\n>!ever!<\nneed a better night audit tool.",
+    ],
+    [
+      "a missing space",
+      "We do this every night.The audit takes three hours of my shift.",
+      "The audit takes three hours of my shift",
+      "We do this every night.The audit takes three hours of my shift.",
+    ],
+    [
+      "underscores",
+      "_the audit takes three hours_",
+      "the audit takes three hours",
+      "_the audit takes three hours_",
+    ],
+    [
+      "a name with a mark",
+      "We would never use Yahoo! Finance for the night audit reports.",
+      "Finance for the night audit reports",
+      "We would never use Yahoo! Finance for the night audit reports.",
+    ],
+    [
+      "single quote marks",
+      "We never said 'it works. Honestly' about the night audit tool.",
+      "about the night audit tool",
+      "We never said 'it works. Honestly' about the night audit tool.",
+    ],
+    [
+      "quote marks with no space before them",
+      'We never said:"it works. Honestly" about the night audit tool.',
+      "about the night audit tool",
+      'We never said:"it works. Honestly" about the night audit tool.',
+    ],
+    [
+      "words said one at a time",
+      "Do. Not. Ever. Buy. This night audit software for a hotel.",
+      "This night audit software for a hotel",
+      "Do. Not. Ever. Buy. This night audit software for a hotel.",
+    ],
+    [
+      "an abbreviation no list knows, in lower case after it",
+      "We would never trust Northshore Equip. software for the night audit.",
+      "software for the night audit",
+      "We would never trust Northshore Equip. software for the night audit.",
+    ],
+    [
+      "a listed abbreviation before a capital",
+      "We would never buy from Acme Corp. Systems for our night audit.",
+      "Systems for our night audit",
+      "We would never buy from Acme Corp. Systems for our night audit.",
+    ],
+    [
+      "a short capitalised word before a capital",
+      "We would never buy from Acme Bio. Systems for our night audit.",
+      "Systems for our night audit",
+      "We would never buy from Acme Bio. Systems for our night audit.",
+    ],
+    [
+      "a word with no vowel before a capital",
+      "We would never trust Northshore Hldgs. Software for the audit.",
+      "Software for the audit",
+      "We would never trust Northshore Hldgs. Software for the audit.",
+    ],
+    [
+      "brackets before a capital",
+      "We never open the (new!) Opera screens during the night audit.",
+      "Opera screens during the night audit",
+      "We never open the (new!) Opera screens during the night audit.",
+    ],
+    [
+      "a quoted question before a capital",
+      'We never clicked "Retry?" Opera just froze the night audit.',
+      "Opera just froze the night audit",
+      'We never clicked "Retry?" Opera just froze the night audit.',
+    ],
+    [
+      "a pause",
+      "We do not think... The night audit needs a new tool.",
+      "The night audit needs a new tool",
+      "We do not think... The night audit needs a new tool.",
+    ],
+    [
+      "lines under a colon",
+      "Please do not send me:\nAnother night audit dashboard.\nAnother login to remember.",
+      "Another login to remember",
+      "Please do not send me:\nAnother night audit dashboard.\nAnother login to remember.",
+    ],
+    [
+      "a list item of two sentences",
+      "Here is what we do not need:\n- More dashboards. More night audit logins.",
+      "More night audit logins",
+      "Here is what we do not need:\n- More dashboards. More night audit logins.",
+    ],
   ])("shows the whole sentence around %s", (_, snippet, quote, shown) => {
     expect(quoted(snippet, quote)).toBe(shown);
   });
@@ -156,7 +294,13 @@ describe("verifyQuote", () => {
     );
   });
 
-  it("drops what cuts a word, or stands in too long a sentence", () => {
+  it("drops what cuts a word, runs across a quote or is too long", () => {
+    expect(
+      quoted(
+        "We would never say\n> great tool\nabout the night audit software.",
+        "about the night audit software"
+      )
+    ).toBeNull();
     expect(
       quoted(
         "We are unhappy with the night audit.",
@@ -217,6 +361,11 @@ describe("verifyQuote", () => {
         "毎晩フロントの担当者が三時間かけて客室料金"
       )
     ).toBe(kept);
+    // "Inc." ends no sentence, so the one it stands in is unfinished.
+    const company = " We never trust Acme Inc. soft";
+    const atTheCut = `${"It is slow. ".repeat(50).slice(0, 499 - company.length)}.${company}`;
+    expect(atTheCut).toHaveLength(500);
+    expect(quoted(atTheCut, "We never trust Acme Inc.")).toBeNull();
     // Only the cut half of a sentence holds these words.
     const half = `${"これは短い文です。".repeat(53)}フロントの担当者が三時間かけて客室料金を照合しています。`;
     expect(
@@ -226,16 +375,13 @@ describe("verifyQuote", () => {
 
   it("quotes nothing from a post without text of its own", () => {
     const headline = "Night audits are breaking hotel front desks";
-    const link = (snippet: string) =>
+    const link = (snippet: string, title = headline) =>
       verifyQuote(
         { quote: headline, ref: 1 },
         new Map([
           [
             1,
-            {
-              ...nightAudit,
-              signal: { ...nightAudit.signal, snippet, title: headline },
-            },
+            { ...nightAudit, signal: { ...nightAudit.signal, snippet, title } },
           ],
         ])
       );
@@ -243,7 +389,41 @@ describe("verifyQuote", () => {
     // The sidecar repeats the title as the text of such a post.
     expect(link(headline)).toBeNull();
     expect(link("")).toBeNull();
-    expect(link("https://news.example.com/night-audits")).toBeNull();
+    for (const snippet of [
+      "https://news.example.com/night-audits",
+      "[Source](https://news.example.com/night-audits)",
+      "![photo](https://news.example.com/photo.png)",
+      "<https://news.example.com/night-audits>",
+      "www.example.com/night-audits",
+      "\u200b",
+      "&#x200B;",
+      "Source: https://news.example.com/night-audits",
+      "Read more here https://news.example.com/night-audits",
+      `${headline}\n\nvia https://news.example.com/night-audits`,
+    ]) {
+      expect(link(snippet), snippet).toBeNull();
+    }
+    // A title with an address in it is the same headline.
+    const linked = `${headline} https://news.example.com/night-audits`;
+    expect(link(linked, linked)).toBeNull();
     expect(link("This is exactly my week.")?.text).toBe(headline);
+    expect(link("Any tips?")?.text).toBe(headline);
+  });
+
+  it("keeps apart from nothing a sentence the title only starts", () => {
+    const post: RunSignal = {
+      ...nightAudit,
+      signal: {
+        ...nightAudit.signal,
+        snippet: "a better night audit tool. We need staff at night.",
+        title: "I really do not think we need",
+      },
+    };
+    const shown = (quote: string) =>
+      verifyQuote({ quote, ref: 1 }, new Map([[1, post]]))?.text ?? null;
+
+    expect(shown("I really do not think we need")).toBeNull();
+    expect(shown("a better night audit tool")).toBeNull();
+    expect(shown("We need staff at night")).toBe("We need staff at night.");
   });
 });

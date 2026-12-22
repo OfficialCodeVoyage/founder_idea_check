@@ -109,9 +109,8 @@ const RESTATEMENT_RULE = `
  * other project stays byte for byte what it was.
  *
  * `reconcileFacts` checks in code what this asks for, and stores the quoted
- * words, not the value, unless the value only joins them to what is stored. The
- * value still has to be in the founder's language, because the check looks for a
- * word the two share.
+ * words, not the value. The value still has to be in the founder's language,
+ * because the check looks for a word the two share.
  */
 function ownWordsRule(what: string): string {
   return `
@@ -271,12 +270,16 @@ function inFounderWords(
   if (!(prior && countsAsEstablished(prior))) {
     return { ...fact, value: words };
   }
-  const value = extendStatement({
-    stored: prior.value,
-    words,
-    merged: fact.value,
-  });
-  return value === null ? "unchanged" : { ...fact, value };
+  const value = extendStatement(prior.value, words);
+  return value === null
+    ? "unchanged"
+    : {
+        ...fact,
+        value,
+        // The old statement is still in it. A lower number would also have the
+        // whole write skipped, and with it a founder who takes something back.
+        confidence: Math.max(prior.confidence, fact.confidence),
+      };
 }
 
 /**

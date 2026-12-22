@@ -206,10 +206,11 @@ Then:
      agreement at any length ("yes, that is exactly the problem") is found in the founder's turn, but it states nothing.
    - The stored value is those words, never the extractor's rewrite, which can claim more than was said.
    - A fact the founder has already stated is extended, never replaced (PR 3, `founder-words.ts::extendStatement`): a
-     later sentence that shares one word would otherwise wipe it out. The extractor's sentence is taken when it keeps
-     every telling word of the stored value and each of its other words, joining words aside, is the founder's, stored
-     or said now. Otherwise the quoted words are added after the stored value, when they bring a telling word it lacks
-     and the result fits `MAX_EXTRACTED_VALUE`. Otherwise the fact stays as it is. The confidence rules are unchanged.
+     later sentence that shares one word would otherwise wipe it out. The quoted words are added after the stored value,
+     unless it says them already (the same words in the same order, and no "not" left out) or the result does not fit
+     `MAX_EXTRACTED_VALUE`. The extractor's own joined sentence is never stored: it can drop a "not" or turn 20 into 20%,
+     and comparing words does not show it. The fact keeps the higher of the two confidences, so a founder who takes
+     something back is not skipped for being less sure.
    - An `idea-finding` fact is replaced before the "unchanged" and confidence tests. A refused fact is logged by key.
    - `buildExtractionPrompt` says "do not repeat unchanged". When such a fact is present, and only then, it adds: emit
      the founder's restatement even if the value is the same, quote every fact from the founder, and nothing for a bare

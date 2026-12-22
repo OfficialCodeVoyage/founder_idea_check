@@ -41,10 +41,9 @@ We will store a suggestion as a fact with a third origin, `idea-finding`, and ne
   states nothing. A question states nothing either ("does it hit other hotels?"). When the extractor returns a fact twice,
   the one in the founder's words is kept, whatever its confidence.
 - What is stored under a guarded key is the founder's quoted words, not the extractor's rewrite, so a fact never claims
-  more than was said. A fact the founder has already stated is never replaced by a later sentence, only extended: by the
-  extractor's sentence when it loses no telling word of the old statement and every other word in it is the founder's
-  (small joining words aside), and otherwise by adding the quoted words after it. The upsert then changes `idea-finding`
-  to `extracted`. Correct on the facts screen makes the fact the founder's.
+  more than was said. A fact the founder has already stated is never replaced by a later sentence, only extended, by adding
+  the quoted words after it. So a correction stands beside what it corrects, and the judge reads both. The upsert then
+  changes `idea-finding` to `extracted`. Correct on the facts screen makes the fact the founder's.
 - The guard lasts. It covers every key until the problem and the target user are both established, and those two keys for
   good (`apps/chat/lib/phases/extract.ts::guardedKeys`, asked by the extraction prompt and by the code that stores). The
   stored facts cannot carry it: when the founder deletes both suggestions, the interviewer has read them all the same.

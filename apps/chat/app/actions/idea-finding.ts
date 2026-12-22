@@ -20,6 +20,8 @@ import { openSources } from "@/lib/idea-finding/harvest";
 import {
   type FailedRun,
   forgetLastStart,
+  getLastStart,
+  type LastStart,
   noteLastStart,
 } from "@/lib/idea-finding/last-start";
 import {
@@ -48,22 +50,35 @@ import { currentDeployment } from "@/tools/platform/deep-research/deployment-mod
 
 const log = createModuleLogger("actions:idea-finding");
 
+/**
+ * This user's last start when the answer was given: for a run that was made, its
+ * own. A page that later meets another id knows that something newer happened
+ * (`components/idea-finding/run-outcome.ts::outcomeToShow`).
+ */
+type AsOf = { lastStartId: string | null };
+
 export type StartIdeaFindingRunResult =
   | { status: "unauthorized" }
   /** `features.ideaFinding` is off. */
   | { status: "disabled" }
   /** The market cannot be used. A whole sentence for the founder. */
-  | { status: "invalid"; detail: string }
+  | ({ status: "invalid"; detail: string } & AsOf)
   /**
    * A key, a prompt file or a source is missing, or the research service does not
    * run. Says what to do about it.
    */
-  | { status: "not-ready"; detail: string }
+  | ({ status: "not-ready"; detail: string } & AsOf)
   /** This user's run for another market has not ended yet. */
   | { status: "already-running"; market: string }
   /** The run ended early and nothing was stored. What it spent was charged. */
-  | ({ status: "failed" } & FailedRun)
+  | ({ status: "failed" } & FailedRun & AsOf)
   /** Stored, also when it found nothing: the stored run says why. */
+  | ({ status: "finished"; runId: string; spentCents: number } & AsOf);
+
+/** How `runChargeAndSave` ends, before `runAndNote` says which start it was. */
+type RunEnd =
+  | { status: "not-ready"; detail: string }
+  | ({ status: "failed" } & FailedRun)
   | { status: "finished"; runId: string; spentCents: number };
 
 const EMPTY_MARKET = "Name a market, such as hotels or dental practices.";
@@ -150,7 +165,7 @@ async function runChargeAndSave(
   userId: string,
   market: string,
   { embeddings, input }: ReadyRun
-): Promise<StartIdeaFindingRunResult> {
+): Promise<RunEnd> {
   const sidecar = {
     baseUrl: config.ai.tools.deepResearch.researchSidecarUrl,
     token: env.RESEARCH_SIDECAR_TOKEN,
@@ -234,29 +249,33 @@ async function runAndNote(
   market: string,
   ready: ReadyRun
 ): Promise<StartIdeaFindingRunResult> {
-  const start = { market, startedAt: Date.now() };
-  noteLastStart(userId, { ...start, state: { kind: "running" } });
+  const before = getLastStart(userId);
+  const id = crypto.randomUUID();
+  const startedAt = Date.now();
+  const note = (state: LastStart["state"]) =>
+    noteLastStart(userId, { id, market, startedAt, state });
+  // Nobody may be told for ever that it still runs. What was known before comes
+  // back, because it may be a failure that cost money.
+  const takeBack = () =>
+    before ? noteLastStart(userId, before) : forgetLastStart(userId);
+
+  note({ kind: "running" });
   try {
-    const result = await runChargeAndSave(userId, market, ready);
-    if (result.status === "failed") {
-      const { detail, spentCents, step } = result;
-      noteLastStart(userId, {
-        ...start,
-        state: { failure: { detail, spentCents, step }, kind: "failed" },
-      });
-    } else if (result.status === "finished") {
-      noteLastStart(userId, {
-        ...start,
-        state: { kind: "finished", runId: result.runId },
-      });
-    } else {
-      // Refused before it began, and the founder who pressed is told why.
-      forgetLastStart(userId);
+    const end = await runChargeAndSave(userId, market, ready);
+    if (end.status === "not-ready") {
+      // Refused before it began, so it was no start. Who pressed is told why.
+      takeBack();
+      return { ...end, lastStartId: before?.id ?? null };
     }
-    return result;
+    if (end.status === "failed") {
+      const { detail, spentCents, step } = end;
+      note({ failure: { detail, spentCents, step }, kind: "failed" });
+    } else {
+      note({ kind: "finished", runId: end.runId });
+    }
+    return { ...end, lastStartId: id };
   } catch (error) {
-    // Nobody may be told for ever that it still runs.
-    forgetLastStart(userId);
+    takeBack();
     throw error;
   }
 }
@@ -329,18 +348,20 @@ export async function startIdeaFindingRun({
     return { status: "disabled" };
   }
 
+  const userId = session.user.id;
+  const lastStartId = getLastStart(userId)?.id ?? null;
   const parsed = MarketSchema.safeParse(market);
   if (!parsed.success) {
     return {
       status: "invalid",
       detail: parsed.error.issues[0]?.message ?? EMPTY_MARKET,
+      lastStartId,
     };
   }
   const ready = prepareRun();
   if (!ready.ok) {
-    return { status: "not-ready", detail: ready.detail };
+    return { status: "not-ready", detail: ready.detail, lastStartId };
   }
-  const userId = session.user.id;
   return await runOnce(userId, parsed.data, () =>
     runAndNote(userId, parsed.data, ready)
   );

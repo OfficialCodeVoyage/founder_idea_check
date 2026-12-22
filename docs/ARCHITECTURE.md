@@ -135,6 +135,11 @@ Decisions that are cheap to undo by accident. The hard-to-reverse ones are ADRs.
   Two processes would need a lock in the database.
 - The page does not follow a run. The server action answers once, at the end, and `last-start.ts` keeps in memory how the
   user's last start stands, so that a page that was reloaded can say that a run goes on, or how it failed and what it cost.
+  Every start has an id from the server, and every answer names the last one: `run-outcome.ts::outcomeToShow` compares ids,
+  never clocks, to let a newer end replace what the page was told before.
+- While a page's own run goes on, any other server action or `router.refresh()` of that page waits behind it, because
+  Next.js sends them one after another. So a run is not deleted then (`own-run.tsx::OwnRunProvider`). A navigation goes
+  first and frees the queue: a pick made on the way out is sent at once.
 - A pick reaches a project through the home screen's idea box (`components/chat/idea-draft.ts`). Whether Start picks is
   worked out from the text in the box and never kept beside it, so no edit leaves a pick behind another idea.
 - The quotes are shown in two places, the run and the facts screen of a project started from it

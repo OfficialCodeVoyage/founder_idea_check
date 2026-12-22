@@ -200,8 +200,9 @@ The stored shapes are zod schemas in `lib/idea-finding/types.ts`, parsed on read
   the new origin: one transaction creates the project (named by `lib/idea-name.ts::pickedProjectName` from the market
   and the rank, because a name is printed without a marker), writes both facts (confidence `MIN_FACT_CONFIDENCE`, 40),
   sets the mark and sets `pickedProjectId`. It locks the candidate, so picking again, also at the same moment, returns
-  that project with `created: false`, and the caller opens it without sending a first message. If that project was
-  deleted, a pick makes a new one.
+  that project, and `hasChat` says whether its first chat was held. With a chat the caller sends nothing: it opens the
+  project, or leaves the founder at the box when they wrote something of their own in it. Without one (the answer to the
+  first Start was lost) it sends the message as for a new project. If that project was deleted, a pick makes a new one.
 
 ## Keeping the new origin out of evidence (PR 1, before anything else)
 The origin is a two-value union written out in `lib/phases/types.ts::KnownFactSchema`, `context.ts::StoredFact`,
@@ -314,7 +315,9 @@ refused.
   down, so they are not verified live. Check that it answers, and that both parse, before the paid run in PR 7.
 - **One long request:** if the page closes, the server still finishes and stores the run. A page loaded meanwhile says so
   and shows the result when it is there, and one loaded after a failure says what failed and what it cost
-  (`last-start.ts`, in memory). If the app stops mid-run, the run and the record of its spend are lost.
+  (`last-start.ts`, in memory). What a page was told is replaced when a newer start has ended, told apart by the id the
+  server gives each start. Until the page's own run ends its other server actions would wait behind it, so "Delete this
+  run" is off meanwhile and says so. If the app stops mid-run, the run and the record of its spend are lost.
 - **Guests drown out operators** in HN "hotel" stories; `speaker` and the eligibility rule keep candidates on people who
   work in the market. A real but unrepresentative quote can still be cited, so cards show thread counts.
 - **Personal data:** public text, no author, ≤300 chars a quote and ≤500 a signal; Reddit's terms still govern it

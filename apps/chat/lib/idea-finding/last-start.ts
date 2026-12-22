@@ -20,6 +20,12 @@ export type FailedRun = {
 };
 
 export type LastStart = {
+  /**
+   * Given by the server to each start. What a page compares to know whether this
+   * is the start it was answered about, a clock being no proof: the browser's may
+   * differ from the server's, and a start can join one that was made earlier.
+   */
+  id: string;
   market: string;
   /** Milliseconds since 1970. */
   startedAt: number;

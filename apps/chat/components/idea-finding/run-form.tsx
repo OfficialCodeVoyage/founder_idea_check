@@ -3,13 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Search } from "lucide-react";
 import { useRouter } from "next/navigation";
-import {
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-  useTransition,
-} from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import {
@@ -28,14 +22,21 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import type { FailedRun, LastStart } from "@/lib/idea-finding/last-start";
+import type { LastStart } from "@/lib/idea-finding/last-start";
 import { MAX_MARKET_CHARS } from "@/lib/idea-finding/types";
+import { useOwnRun } from "./own-run";
 import {
   describeRefusal,
   FailureNotice,
   Refusal,
   WaitingNotes,
 } from "./run-notices";
+import {
+  type Answer,
+  NO_ANSWER,
+  type Outcome,
+  outcomeToShow,
+} from "./run-outcome";
 
 /** The server checks the rest (`app/actions/idea-finding.ts::MarketSchema`). */
 const runFormSchema = z.object({
@@ -52,61 +53,28 @@ const LOOK_EVERY_MS = 10_000;
 
 type LastRun = { id: string; shown: number };
 
-type Outcome =
-  | { kind: "none" }
-  | { kind: "finished"; runId: string }
-  | { kind: "failed"; market: string; failure: FailedRun }
-  /** Said under the field. Its own arm, so that an older failure goes away. */
-  | { kind: "invalid" }
-  | { kind: "refused"; message: ReactNode }
-  /** Refused, for as long as the run for `other` goes on. */
-  | { kind: "busy"; market: string; other: string }
-  /** The request broke. The run may go on without it. */
-  | { kind: "lost"; startedAt: number };
-
-const NO_OUTCOME: Outcome = { kind: "none" };
-
-function outcomeOf(
-  result: Exclude<StartIdeaFindingRunResult, { status: "invalid" }>,
-  market: string
-): Outcome {
+/** `known`, the last start this page knew of, stands in where an answer names none. */
+function answerOf(
+  result: StartIdeaFindingRunResult,
+  market: string,
+  known: string | null
+): Answer {
+  const asOf = "lastStartId" in result ? result.lastStartId : known;
   switch (result.status) {
     case "finished":
-      return { kind: "finished", runId: result.runId };
+      return { asOf, outcome: { kind: "finished", runId: result.runId } };
     case "failed":
-      return { failure: result, kind: "failed", market };
+      return { asOf, outcome: { failure: result, kind: "failed", market } };
+    case "invalid":
+      return { asOf, outcome: { kind: "invalid" } };
     case "already-running":
-      return { kind: "busy", market, other: result.market };
+      return { asOf, outcome: { kind: "busy", market, other: result.market } };
     default:
-      return { kind: "refused", message: describeRefusal(result) };
+      return {
+        asOf,
+        outcome: { kind: "refused", message: describeRefusal(result) },
+      };
   }
-}
-
-/**
- * PURE. What this page's own answer leaves open, filled in from what the server
- * knows: a run that was found again after a broken request, or that somebody
- * watched to its end without having started it.
- */
-function withLastStart(
-  outcome: Outcome,
-  lastStart: LastStart | null,
-  hasWatched: boolean
-): Outcome {
-  const isFoundAgain =
-    outcome.kind === "lost" &&
-    lastStart !== null &&
-    lastStart.startedAt >= outcome.startedAt;
-  if (lastStart === null || !(outcome.kind === "none" || isFoundAgain)) {
-    return outcome;
-  }
-  const { market, state } = lastStart;
-  if (state.kind === "failed") {
-    return { failure: state.failure, kind: "failed", market };
-  }
-  // Said once, to somebody who was waiting, and not on every later visit.
-  return state.kind === "finished" && (hasWatched || isFoundAgain)
-    ? { kind: "finished", runId: state.runId }
-    : NO_OUTCOME;
 }
 
 function describeFinished(
@@ -158,21 +126,24 @@ function OutcomeNotice({ outcome }: { outcome: Outcome }) {
   }
 }
 
-/** Looks again every few seconds while a run goes on that this page did not start. */
-function useLookAgain(isElsewhere: boolean): boolean {
+/**
+ * Looks again every few seconds while a run goes on that this page did not start.
+ * Answers with the id of the last one it looked at.
+ */
+function useLookAgain(runningId: string | null): string | null {
   const router = useRouter();
-  const [hasWatched, setHasWatched] = useState(false);
+  const [watchedId, setWatchedId] = useState<string | null>(null);
   useEffect(() => {
-    if (!isElsewhere) {
+    if (runningId === null) {
       return;
     }
     const timer = setInterval(() => {
-      setHasWatched(true);
+      setWatchedId(runningId);
       router.refresh();
     }, LOOK_EVERY_MS);
     return () => clearInterval(timer);
-  }, [isElsewhere, router]);
-  return hasWatched;
+  }, [router, runningId]);
+  return watchedId;
 }
 
 /**
@@ -191,28 +162,21 @@ export function RunForm({
   lastStart: LastStart | null;
 }) {
   const router = useRouter();
-  const [ownOutcome, setOwnOutcome] = useState(NO_OUTCOME);
-  const [own, setOwn] = useState<{ market: string; startedAt: number } | null>(
-    null
-  );
+  const [answer, setAnswer] = useState(NO_ANSWER);
+  const { own, setOwn } = useOwnRun();
   const [isLoading, startLoading] = useTransition();
   // A latch beside the state: validation is asynchronous, so two quick clicks
   // could both pass before `own` is set, and each run costs money.
   const runningRef = useRef(false);
 
-  const isElsewhere = own === null && lastStart?.state.kind === "running";
-  const hasWatched = useLookAgain(isElsewhere);
-  const running = isElsewhere ? lastStart : own;
-  // Once the other run is over, its end is what there is to say.
-  const isBusyOver = ownOutcome.kind === "busy" && !(isElsewhere || isLoading);
+  const elsewhere =
+    own === null && lastStart?.state.kind === "running" ? lastStart : null;
+  const watchedId = useLookAgain(elsewhere?.id ?? null);
+  const running = own ?? elsewhere;
   const outcome =
     own === null
-      ? withLastStart(
-          isBusyOver ? NO_OUTCOME : ownOutcome,
-          lastStart,
-          hasWatched
-        )
-      : NO_OUTCOME;
+      ? outcomeToShow({ answer, isLoading, lastStart, watchedId })
+      : NO_ANSWER.outcome;
 
   const form = useForm<RunFormValues>({
     defaultValues: {
@@ -226,21 +190,19 @@ export function RunForm({
       return;
     }
     runningRef.current = true;
-    const startedAt = Date.now();
-    setOwnOutcome(NO_OUTCOME);
-    setOwn({ market, startedAt });
+    const known = lastStart?.id ?? null;
+    setAnswer(NO_ANSWER);
+    setOwn({ market, startedAt: Date.now() });
     try {
       const result = await startIdeaFindingRun({ market });
       if (result.status === "invalid") {
         form.setError("market", { message: result.detail });
-        setOwnOutcome({ kind: "invalid" });
-      } else {
-        setOwnOutcome(outcomeOf(result, market));
       }
+      setAnswer(answerOf(result, market, known));
     } catch {
       // This says nothing about the run on the server. The refresh below finds
       // it there, when the server still answers.
-      setOwnOutcome({ kind: "lost", startedAt });
+      setAnswer({ asOf: known, outcome: { kind: "lost", market } });
     }
     runningRef.current = false;
     setOwn(null);

@@ -1,7 +1,7 @@
 "use client";
 
 import { Trash2 } from "lucide-react";
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { deleteProblemRun } from "@/app/actions/problem-candidates";
 import {
@@ -15,15 +15,22 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import { useOwnRun } from "./own-run";
 
 /**
  * Deletes the run on screen after a confirmation that says what goes and what
  * stays. The page then shows the run before it, if there is one, so every run
  * can be deleted from here, the newest first.
+ *
+ * NOT WHILE THIS PAGE'S OWN RUN GOES ON. The delete would only wait behind it, for
+ * minutes, with a dialog that seems to hang (`own-run.tsx::OwnRunProvider`).
  */
 export function DeleteRunButton({ runId }: { runId: string }) {
   const [isOpen, setIsOpen] = useState(false);
   const [isDeleting, startTransition] = useTransition();
+  const { own } = useOwnRun();
+  const waitId = useId();
 
   const remove = () => {
     startTransition(async () => {
@@ -43,20 +50,36 @@ export function DeleteRunButton({ runId }: { runId: string }) {
     });
   };
 
+  // Closing it does not stop a delete that was sent, so it stays open and says so.
+  const changeOpen = (next: boolean) => {
+    if (!isDeleting) {
+      setIsOpen(next);
+    }
+  };
+
   return (
-    <AlertDialog onOpenChange={setIsOpen} open={isOpen}>
-      <AlertDialogTrigger asChild>
-        {/* On a phone it stands under the heading, so its text lines up there. */}
-        <Button
-          className="shrink-0 max-sm:-ms-2.5"
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          <Trash2 aria-hidden className="size-4" />
-          Delete this run
-        </Button>
-      </AlertDialogTrigger>
+    <AlertDialog onOpenChange={changeOpen} open={isOpen}>
+      <div className="flex flex-col items-start sm:items-end">
+        <AlertDialogTrigger asChild>
+          {/* On a phone it stands under the heading, so its text lines up there. */}
+          <Button
+            aria-describedby={own ? waitId : undefined}
+            className="shrink-0 max-sm:-ms-2.5"
+            disabled={own !== null}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            <Trash2 aria-hidden className="size-4" />
+            Delete this run
+          </Button>
+        </AlertDialogTrigger>
+        {own ? (
+          <p className="text-muted-foreground text-xs" id={waitId}>
+            You can delete it when the new run has ended.
+          </p>
+        ) : null}
+      </div>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete this run?</AlertDialogTitle>
@@ -74,7 +97,8 @@ export function DeleteRunButton({ runId }: { runId: string }) {
             type="button"
             variant="destructive"
           >
-            Delete the run
+            {isDeleting ? <Spinner /> : null}
+            {isDeleting ? "Deleting" : "Delete the run"}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

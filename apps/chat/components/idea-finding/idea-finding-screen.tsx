@@ -7,6 +7,7 @@ import { getRequestSession } from "@/lib/request-session";
 import { currentDeployment } from "@/tools/platform/deep-research/deployment-mode";
 import { DeleteRunButton } from "./delete-run-button";
 import { readLatestRun } from "./latest-run";
+import { OwnRunProvider } from "./own-run";
 import { RunForm } from "./run-form";
 import { RunResults } from "./run-results";
 
@@ -69,7 +70,7 @@ async function IdeaFindingContent() {
   const run = latest.kind === "read" ? latest.run : null;
 
   return (
-    <>
+    <OwnRunProvider>
       <ScreenHeader title="Find a problem" />
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         <p className="max-w-2xl text-muted-foreground text-sm">
@@ -102,6 +103,6 @@ async function IdeaFindingContent() {
           </div>
         ) : null}
       </div>
-    </>
+    </OwnRunProvider>
   );
 }

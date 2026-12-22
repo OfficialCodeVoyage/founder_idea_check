@@ -9,11 +9,15 @@ import {
 } from "./types";
 
 /**
- * IS THIS SENTENCE REALLY THERE? A model cites a reference number and a quote,
- * never a url. Code decides whether the number names a signal it was given,
- * whether the words stand in what that signal's author wrote, and takes
- * everything else about the quote from the signal. A quote that fails is
- * DROPPED, never repaired. Pure.
+ * IS THIS REALLY THERE, AND WHAT DID ITS AUTHOR SAY AROUND IT? A model cites a
+ * reference number and some words, never a url. Code decides whether the number
+ * names a signal it was given and whether the words stand in what that signal's
+ * author wrote, and takes everything else about the quote from the signal.
+ *
+ * THE FOUNDER ALWAYS SEES THE WHOLE SENTENCE. The quote is not the cited words
+ * but the sentences they stand in, as the source has them: "need a better tool"
+ * is shown as "We do not need a better tool.", and "5 hours" as part of "3–5
+ * hours". A quote that fails is DROPPED, never repaired or cut. Pure.
  */
 
 /** One signal as this run fetched it, with what only the caller knows of it. */
@@ -30,8 +34,6 @@ export type RunSignal = {
 
 /** Where `apps/research/app/schema.py::to_demand_signal` cuts a snippet. */
 const SNIPPET_CUT_CHARS = 500;
-/** What the cut may have left half of. */
-const LAST_WORD = /\S+$/u;
 /** A line that quotes somebody else. */
 const QUOTED_LINE = /^[^\S\r\n]*>.*$/m;
 /**
@@ -40,21 +42,108 @@ const QUOTED_LINE = /^[^\S\r\n]*>.*$/m;
  */
 const PLACEHOLDER_TITLE = /^Post in r\/\w+$/i;
 const SPACE = /\s/;
-/** A word or a number with what holds it together: "can't", "check-in", "3.5". */
-const WORD =
-  /[\p{L}\p{M}\p{N}]+(?:(?:['\u2018-\u201B\u2032\uFF07\u2010\u2011-]|(?<=\p{N})[.,](?=\p{N}))[\p{L}\p{M}\p{N}]+)*/gu;
+const LINKS = /https?:\/\/\S+/g;
+/**
+ * A line break inside a sentence: the line before it has no end mark and the
+ * next goes on in lower case, or in a script that has no case, as Japanese,
+ * Chinese and Thai do. Any other line break ends a sentence. Without this, "we
+ * do not⏎need a better tool" would be shown as "need a better tool".
+ */
+const SOFT_WRAP =
+  /(?<![.!?。！？\s])[^\S\r\n]*\r?\n(?=[^\S\r\n]*[\p{Ll}\p{Lo}])/gu;
+/**
+ * A full stop the segmenter takes for the end of a sentence when a capital
+ * follows: "Mr.", "St.", "the U.S. Army". Joining two sentences shows more;
+ * splitting one can hide its "not".
+ */
+const ABBREVIATION =
+  /(?<![\p{L}\p{M}])(?:\p{L}|Mr|Mrs|Ms|Dr|Prof|St|Mt|vs|etc|approx)\.[^\S\r\n]*$/iu;
+
+// A named locale, so the same text splits the same way on every machine.
+const WORD_SEGMENTS = new Intl.Segmenter("en", { granularity: "word" });
+const SENTENCE_SEGMENTS = new Intl.Segmenter("en", {
+  granularity: "sentence",
+});
+
+/** PURE. Where each sentence of `text` starts. */
+function sentenceStarts(text: string): number[] {
+  // Spaces in place of a soft wrap, so every index still points into `text`.
+  const unwrapped = text.replace(SOFT_WRAP, (wrap) => " ".repeat(wrap.length));
+  const starts: number[] = [];
+  let before = "";
+  for (const { index, segment } of SENTENCE_SEGMENTS.segment(unwrapped)) {
+    if (!ABBREVIATION.test(before)) {
+      starts.push(index);
+    }
+    before = segment;
+  }
+  return starts;
+}
+
+/**
+ * PURE. Where `wanted` first stands in `passage` after `norm`, starting and
+ * ending where the segmenter sees a word do so: "happy with the audit" does not
+ * stand in "unhappy with the audit".
+ */
+function findWords(
+  passage: string,
+  wanted: string
+): { start: number; end: number } | null {
+  if (!norm(passage).includes(wanted)) {
+    return null;
+  }
+  const edges = Array.from(
+    WORD_SEGMENTS.segment(passage),
+    ({ index }) => index
+  );
+  edges.push(passage.length);
+  for (const [at, start] of edges.entries()) {
+    if (
+      SPACE.test(passage.charAt(start)) ||
+      !norm(passage.slice(start)).startsWith(wanted)
+    ) {
+      continue;
+    }
+    const end = edges
+      .slice(at + 1)
+      .find((edge) => norm(passage.slice(start, edge)) === wanted);
+    if (end !== undefined) {
+      return { start, end };
+    }
+  }
+  return null;
+}
+
+/** PURE. The whole sentences of `passage` that hold `wanted`, as they stand. */
+function sentencesAround(passage: string, wanted: string): string | null {
+  const found = findWords(passage, wanted);
+  if (!found) {
+    return null;
+  }
+  const starts = sentenceStarts(passage);
+  const from = starts.findLast((start) => start <= found.start) ?? 0;
+  const to = starts.find((start) => start >= found.end) ?? passage.length;
+  return passage.slice(from, to).trim();
+}
 
 /**
  * PURE. The texts of a signal that are its author's words, each on its own: a
- * quote may not run from the title into the text, or across a quoted line.
+ * quote does not run from the title into the text, or across a quoted line.
  *
- * A comment's title is its thread's or its community's name. A snippet at the
- * cut may end inside a word, and "is not" could be the start of "is notable".
+ * A comment's title is its thread's or its community's name. A post with no text
+ * of its own (none but a link, or the title, which the sidecar repeats as the
+ * text) is a link or a bare headline, which may be a newspaper's words: nothing
+ * in it can be quoted.
  */
 function ownPassages({ signal, kind }: RunSignal): string[] {
+  const text = norm(signal.snippet.replace(LINKS, ""));
+  if (kind === "post" && (text === "" || text === norm(signal.title))) {
+    return [];
+  }
+  // At the cut the last sentence may go on: "is not" could start "is notable".
   const snippet =
     [...signal.snippet].length >= SNIPPET_CUT_CHARS
-      ? signal.snippet.replace(LAST_WORD, "")
+      ? signal.snippet.slice(0, sentenceStarts(signal.snippet).at(-1))
       : signal.snippet;
   const passages = snippet.split(QUOTED_LINE);
   if (kind === "post" && !PLACEHOLDER_TITLE.test(signal.title)) {
@@ -63,44 +152,13 @@ function ownPassages({ signal, kind }: RunSignal): string[] {
   return passages;
 }
 
-/**
- * PURE. The first stretch of `passage` that reads as `wanted` after `norm`, with
- * the characters it has there. It may not cut a word or a number in two: "happy
- * with the audit" does not stand in "unhappy with the audit". Null when there is
- * none.
- */
-function asItStands(passage: string, wanted: string): string | null {
-  if (!norm(passage).includes(wanted)) {
-    return null;
-  }
-  const words = [...passage.matchAll(WORD)];
-  const cuts = (at: number) =>
-    words.some((word) => word.index < at && at < word.index + word[0].length);
-  for (let start = 0; start < passage.length; start++) {
-    // Not from a space: every one in a run of them would be tried in turn.
-    if (
-      SPACE.test(passage.charAt(start)) ||
-      cuts(start) ||
-      !norm(passage.slice(start)).startsWith(wanted)
-    ) {
-      continue;
-    }
-    for (let end = start + 1; end <= passage.length; end++) {
-      if (!cuts(end) && norm(passage.slice(start, end)) === wanted) {
-        // The shortest such stretch, so it ends on no space either.
-        return passage.slice(start, end);
-      }
-    }
-  }
-  return null;
-}
-
 function hasQuoteLength(text: string): boolean {
   return text.length >= MIN_QUOTE_CHARS && text.length <= MAX_QUOTE_CHARS;
 }
 
 /**
- * PURE. The quote as it stands in the source, or null.
+ * PURE. The sentences that hold the cited words, or null. Both the words cited
+ * and the sentences returned must have a quote's length.
  *
  * `runSignals` holds the signals the model was shown, by the reference number it
  * was shown them under. No other signal can be quoted.
@@ -124,10 +182,10 @@ export function verifyQuote(
     return null;
   }
   for (const passage of ownPassages(found)) {
-    const text = asItStands(passage, wanted);
-    // Checked again: the source's own characters can be more or fewer.
-    if (text !== null && hasQuoteLength(text)) {
-      return { ...where.data, text };
+    const text = sentencesAround(passage, wanted);
+    // The first place the words stand decides.
+    if (text !== null) {
+      return hasQuoteLength(text) ? { ...where.data, text } : null;
     }
   }
   return null;

@@ -4,6 +4,7 @@ import {
   rankCandidates,
   scoreBand,
   scoreCandidate,
+  uniqueSignals,
 } from "./score";
 import type { VerifiedQuote } from "./types";
 
@@ -95,6 +96,64 @@ describe("scoreCandidate", () => {
     );
   });
 
+  it("keeps the copy of a repeated quote that says the most", () => {
+    const repeated = { text: "The night audit is eating every shift" };
+    const vendorCopy = quote(4, {
+      ...repeated,
+      publishedAt: "2026-06-01",
+      speaker: "vendor",
+    });
+
+    // The vendor's copy is the newest, and keeping it would leave one quote
+    // from the market.
+    const ranked = rankCandidates([
+      proposed("audit", [
+        quote(1),
+        quote(2, repeated),
+        quote(3, { speaker: "customer" }),
+        vendorCopy,
+      ]),
+    ]);
+    expect(ranked.candidates[0]?.quotes.map((q) => q.threadId)).toEqual([
+      "t3_1",
+      "t3_2",
+      "t3_3",
+    ]);
+
+    // Both from the market: the one that shows more, though it is older.
+    const older = quote(5, { ...repeated, levels: { frequency: 5 } });
+    const newer = quote(6, { ...repeated, publishedAt: "2026-06-01" });
+    expect(scoreCandidate(proposed("a", [newer, older])).quotes).toEqual([
+      older,
+    ]);
+  });
+
+  it("counts one complaint once, in however many communities it was posted", () => {
+    const signal = (url: string, snippet: string, title = "Night audit") => ({
+      signal: { snippet, title, url },
+    });
+    const complaint = signal("https://x.test/1", "Our audit takes all night.");
+    const crosspost = signal("https://x.test/2", "our audit takes all night");
+    const another = signal("https://x.test/3", "Check-in queues never end.");
+    const sameUrl = signal("https://x.test/3", "Another text altogether.");
+    // With no text, the title is all there is to tell two apart.
+    const bare = signal("https://x.test/4", "", "Rates are wrong again");
+    const bareAgain = signal("https://x.test/5", "", "Rates are wrong again");
+    const otherBare = signal("https://x.test/6", "", "Nobody answers phones");
+
+    expect(
+      uniqueSignals([
+        complaint,
+        crosspost,
+        another,
+        sameUrl,
+        bare,
+        bareAgain,
+        otherBare,
+      ])
+    ).toEqual([complaint, another, bare, otherBare]);
+  });
+
   it("orders by score, threads, communities and the newest quote, and keeps ten", () => {
     const strong = { levels: { frequency: 5 } };
     const candidates = [
@@ -102,7 +161,8 @@ describe("scoreCandidate", () => {
       proposed("newer", [
         quote(1),
         quote(2),
-        quote(3, { publishedAt: "2026-06-01" }),
+        // The newest, whoever wrote it.
+        quote(3, { publishedAt: "2026-06-01", speaker: "customer" }),
       ]),
       proposed("two communities", [
         quote(1),

@@ -6,6 +6,7 @@ import {
   type RubricDimension,
   type VerifiedQuote,
 } from "./types";
+import type { RunSignal } from "./verify-quote";
 
 /**
  * THE PUBLIC-SIGNAL SCORE of a problem candidate, worked out by code and never
@@ -58,23 +59,68 @@ function wordsAlone(text: string): string {
   return (text.normalize("NFKC").toLowerCase().match(WORDS) ?? []).join(" ");
 }
 
+/** PURE. The first of each url and of each run of words, in the order given. */
+function firstOfEach<T>(
+  items: readonly T[],
+  read: (item: T) => { url: string; text: string }
+): T[] {
+  const urls = new Set<string>();
+  const texts = new Set<string>();
+  return items.filter((item) => {
+    const { url, text } = read(item);
+    const words = wordsAlone(text);
+    if (urls.has(url) || texts.has(words)) {
+      return false;
+    }
+    urls.add(url);
+    texts.add(words);
+    return true;
+  });
+}
+
+/**
+ * PURE. ONE COMPLAINT COUNTS ONCE, however often it was posted. For what was
+ * fetched, BEFORE anything is classified: one signal for each url and one for
+ * each text of its own (the title only where there is no text). The first of
+ * each is kept, so the caller's order decides which. `countedOnce` checks the
+ * quotes again.
+ */
+export function uniqueSignals<
+  T extends { signal: Pick<RunSignal["signal"], "snippet" | "title" | "url"> },
+>(signals: readonly T[]): T[] {
+  return firstOfEach(signals, ({ signal }) => ({
+    url: signal.url,
+    text: signal.snippet.trim() || signal.title,
+  }));
+}
+
+/**
+ * Which copy of a repeated quote to keep: from somebody who works in the market,
+ * then the one that shows the most, then the newest. Keeping the newest alone
+ * let a vendor's copy take a candidate below its two quotes from the market.
+ */
+function mostTellingFirst(a: VerifiedQuote, b: VerifiedQuote): number {
+  const fromTheMarket = (quote: VerifiedQuote) =>
+    Number(quote.speaker === "works-in-market");
+  const shown = (quote: VerifiedQuote) =>
+    RUBRIC_DIMENSIONS.filter((d) => quote.levels[d] !== undefined).length;
+  return (
+    fromTheMarket(b) - fromTheMarket(a) ||
+    shown(b) - shown(a) ||
+    newestFirst(a, b)
+  );
+}
+
 /**
  * PURE. One quote for each post or comment, and the same words once whoever
  * posted them: two sentences of one post are one person, and so is a complaint
- * pasted into three communities.
+ * pasted into three communities. Newest first.
  */
 function countedOnce(quotes: readonly VerifiedQuote[]): VerifiedQuote[] {
-  const urls = new Set<string>();
-  const texts = new Set<string>();
-  return quotes.toSorted(newestFirst).filter((quote) => {
-    const text = wordsAlone(quote.text);
-    if (urls.has(quote.url) || texts.has(text)) {
-      return false;
-    }
-    urls.add(quote.url);
-    texts.add(text);
-    return true;
-  });
+  return firstOfEach(
+    quotes.toSorted(mostTellingFirst),
+    (quote) => quote
+  ).toSorted(newestFirst);
 }
 
 function countThreads(quotes: readonly { threadId: string }[]): number {

@@ -10,7 +10,7 @@ import type { PersonaVersion } from "@/lib/personas/artifact";
 import { latestPersonaVersion } from "@/lib/personas/artifact";
 import { toCanvasPersonaInput } from "@/lib/personas/canvas-input";
 import { resolveCurrentPhase } from "@/lib/phases/advance";
-import { GateVerdictSchema } from "@/lib/phases/types";
+import { countsAsEstablished, GateVerdictSchema } from "@/lib/phases/types";
 import { analyzeBlockers } from "@/lib/ultraplan/blockers";
 import type { CanvasPersonaInput } from "@/lib/ultraplan/graph";
 import { buildCanvasGraph } from "@/lib/ultraplan/graph";
@@ -120,7 +120,10 @@ export async function loadProjectCanvas({
     tasks,
     facts: factRows.map((fact) => ({
       key: fact.key,
-      value: fact.value,
+      // The facts lane is "what you know", and a node has no provenance line.
+      value: countsAsEstablished(fact)
+        ? fact.value
+        : `Suggested, not evidence: ${fact.value}`,
       confidence: fact.confidence,
       phaseKey: fact.phaseKey,
     })),

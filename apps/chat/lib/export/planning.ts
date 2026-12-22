@@ -5,10 +5,12 @@ import {
   groundFact,
   LOW_CONFIDENCE_CEILING,
   labelFor,
+  openQuestionLine,
   originOf,
   phaseStateFor,
   phaseStatusLabel,
   renderGrounded,
+  SUGGESTED_MEANING,
 } from "./grounding";
 import {
   blockquote,
@@ -289,6 +291,12 @@ export function renderFactsLedger(context: DocumentContext): string {
       `> the founder entered or corrected the value by hand, so Confidence is ${FOUNDER_CONFIDENCE_MEANING}.`,
       "> Confidence is not a quality score and it was never revised upwards by",
       "> anything.",
+      ...(context.suggestedKeys.length > 0
+        ? [
+            ">",
+            `> An \`idea-finding\` row is not part of that evidence. ${SUGGESTED_MEANING}. Its Confidence is a fixed number the system set.`,
+          ]
+        : []),
     ].join("\n"),
     table,
   ]);
@@ -299,10 +307,8 @@ export function renderOpenQuestions(context: DocumentContext): string {
   const sections = context.sections.map((section) => {
     const state = phaseStateFor(context.phases, section.phaseKey);
     const unknown = section.factKeys
-      .filter(
-        (key) => groundFact(context.index, key).status === "not-established"
-      )
-      .map((key) => `\`${key}\` — ${labelFor(key)}`);
+      .filter((key) => groundFact(context.index, key).status !== "established")
+      .map((key) => openQuestionLine(context, key));
     const shaky = section.factKeys
       .filter((key) => {
         const grounded = groundFact(context.index, key);

@@ -25,3 +25,4 @@ Nygard: Status / Context / Decision ("We will…") / Consequences. One page.
 | [0004](0004-gate-refusal-ledger.md) | Keep every gate verdict, in an append-only ledger keyed by time | Accepted |
 | [0005](0005-sidecar-caller-auth.md) | The research sidecar requires a shared secret, or serves loopback callers only | Accepted |
 | [0006](0006-businesses-for-sale-sources.md) | Businesses for sale come from official APIs only, with one named exception, and TrustMRR's data never reaches a model | Accepted |
+| [0007](0007-suggested-facts-are-not-evidence.md) | A fact suggested from public posts is stored as a suggestion, and only the founder's own words turn it into a fact | Accepted |

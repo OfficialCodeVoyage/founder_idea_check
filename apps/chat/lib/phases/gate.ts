@@ -3,7 +3,9 @@ import {
   type CriterionClosure,
   type CriterionEvaluation,
   type CriterionSeverity,
+  countsAsEstablished,
   type ExitCriterion,
+  type FactOrigin,
   type GateConfig,
   type GateObstacle,
   type GateVerdict,
@@ -34,8 +36,19 @@ export type DecideGateInput = {
   /** The criteria the phase DEFINES. Empty ⇒ BLOCK (see guard 2). */
   criteria: GateCriterionMeta[];
   gate: GateConfig;
-  /** How many facts the project has stored. Below minFactsRequired ⇒ BLOCK. */
+  /**
+   * How many facts the project has established. Below minFactsRequired ⇒ BLOCK.
+   * A suggestion from market idea finding is stored but is not in this number
+   * (`countsAsEstablished`).
+   */
   factCount: number;
+  /**
+   * Criterion id → fact key, for every criterion whose fact is stored only as a
+   * suggestion from market idea finding. `evaluateGate` works it out, because
+   * `GateCriterionMeta` carries no fact key. Such a criterion can never be
+   * `met`, whatever the judge said. Absent means there is none.
+   */
+  suggestedOnlyCriteria?: ReadonlyMap<string, string>;
 };
 
 const NO_GAP_NAMED =
@@ -66,6 +79,62 @@ export function normalizeEvaluation(
     };
   }
   return { ...evaluation, gap, nextQuestion };
+}
+
+const UNDERSCORES = /_/g;
+
+/**
+ * A judge that credits a criterion on a SUGGESTED fact has credited something
+ * nobody on this project said. The marker in its prompt tells it not to; this is
+ * what makes that a rule instead of a request: `met` drops to `partial`. Any
+ * other label is already short of met and stays as the judge gave it.
+ *
+ * The gap and the question are replaced WHATEVER THE LABEL. The judge has read
+ * the suggestion, so its own question may be "Does night audit take hours?", and
+ * the interviewer is ordered to ask exactly that. The founder's "yes" then never
+ * counts (`./founder-words`), and the phase asks it again for ever.
+ *
+ * Runs before `normalizeEvaluation`, which would otherwise relabel a judge's
+ * gapless miss although this names the gap.
+ */
+function withholdSuggested(
+  evaluation: CriterionEvaluation,
+  suggestedOnly: ReadonlyMap<string, string> | undefined
+): CriterionEvaluation {
+  const factKey = suggestedOnly?.get(evaluation.criterionId);
+  if (factKey === undefined) {
+    return evaluation;
+  }
+  return {
+    ...evaluation,
+    status: evaluation.status === "met" ? "partial" : evaluation.status,
+    gap: `the founder's own statement of ${factKey}`,
+    nextQuestion: `In your own words, and from what you have seen or heard yourself: what is the ${factKey.replace(UNDERSCORES, " ")}?`,
+  };
+}
+
+/** Says why the rows the founder can see do not count. Empty with no suggestion. */
+function suggestionNote(
+  suggestedOnly: ReadonlyMap<string, string> | undefined
+): string {
+  return suggestedOnly?.size
+    ? " What market idea finding suggested does not count until the founder states it in their own words."
+    : "";
+}
+
+/**
+ * `tolerateBlockingPartials` is for thin evidence. A criterion that rests on a
+ * suggestion has no evidence at all, so it is never tolerated.
+ */
+function toleratesPartials(
+  partials: readonly CriterionEvaluation[],
+  gate: GateConfig,
+  suggestedOnly: ReadonlyMap<string, string> | undefined
+): boolean {
+  return (
+    partials.length <= gate.tolerateBlockingPartials &&
+    !partials.some((e) => suggestedOnly?.has(e.criterionId))
+  );
 }
 
 function verdict(
@@ -204,8 +273,10 @@ export function decideGate(
   perCriterionRaw: CriterionEvaluation[],
   input: DecideGateInput
 ): GateVerdict {
-  const { criteria, gate, factCount } = input;
-  const perCriterion = perCriterionRaw.map(normalizeEvaluation);
+  const { criteria, gate, factCount, suggestedOnlyCriteria } = input;
+  const perCriterion = perCriterionRaw.map((e) =>
+    normalizeEvaluation(withholdSuggested(e, suggestedOnlyCriteria))
+  );
   const defined = criteria.length;
 
   // 1. EMPTY-SET GUARD A — the phase defines nothing to check.
@@ -292,10 +363,11 @@ export function decideGate(
 
   // 6. EMPTY-SET GUARD C — nothing has been established about the project.
   //    A confident verdict over an empty fact store is the same 0/0 mistake.
+  //    A project holding only suggestions lands here too.
   if (factCount < gate.minFactsRequired) {
     return verdict(
       "BLOCK",
-      `Nothing has been established about this project yet (${factCount} stored facts, ${gate.minFactsRequired} required).`,
+      `Nothing has been established about this project yet (${factCount} stored facts, ${gate.minFactsRequired} required).${suggestionNote(suggestedOnlyCriteria)}`,
       perCriterion,
       ["no facts have been established about the project yet"],
       "Start at the beginning: what is the problem, and who has it?",
@@ -438,7 +510,7 @@ export function decideGate(
   //    from advisory and the product would quietly become a chat wrapper with
   //    tabs. So a blocking partial BLOCKS by default, and the only way to
   //    soften it is an explicit, per-phase `tolerateBlockingPartials`.
-  if (blockingPartial.length > gate.tolerateBlockingPartials) {
+  if (!toleratesPartials(blockingPartial, gate, suggestedOnlyCriteria)) {
     const { nextQuestion, fieldworkOnly } = questionFor(
       openBlocking,
       closureOf,
@@ -536,6 +608,17 @@ function declinedJudgeVerdict(criteria: GateCriterionMeta[]): GateVerdict {
 // right criteria without ever calling a model.
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** The fact key (if any) a criterion names by hand. */
+export function criterionFactKey(criterion: ExitCriterion): string | null {
+  if (criterion.type === "artifact-exists") {
+    return criterion.factKey;
+  }
+  if (criterion.type === "metric-threshold") {
+    return criterion.metric;
+  }
+  return null;
+}
+
 export function describeCriterion(criterion: ExitCriterion): string {
   const head = `- id: ${criterion.id} [${criterion.type}, ${criterion.severity}]`;
   switch (criterion.type) {
@@ -553,13 +636,36 @@ export function describeCriterion(criterion: ExitCriterion): string {
 }
 
 /**
+ * What a fact line says about where the fact came from. Exhaustive on purpose:
+ * this used to test for `founder` alone, so a third origin would have reached
+ * the judge looking extracted. A value outside the list cannot be stored
+ * (`ProjectFact_origin_known`), and is not vouched for if one ever arrives.
+ */
+function originNote(origin: FactOrigin | undefined): string {
+  switch (origin) {
+    case undefined:
+    case "extracted":
+      return "";
+    case "founder":
+      return ", asserted by the founder, not extracted";
+    case "idea-finding":
+      return ", suggested by market idea finding from public posts; not stated by the founder; not evidence";
+    default: {
+      const unknown: never = origin;
+      return `, of unknown origin "${String(unknown)}"; not evidence`;
+    }
+  }
+}
+
+/**
  * The fact ledger as the judge and the extractor both see it.
  *
  * THE FOUNDER MARKER IS THE POINT OF THE PROVENANCE COLUMN. A fact the founder
  * corrected by hand is not evidence drawn from the transcript, and a judge that
  * cannot tell the two apart can be passed on an assumption the founder typed
  * themselves. The marker is what makes that weighable — it is why the column
- * exists at all, rather than being a badge in the UI.
+ * exists at all, rather than being a badge in the UI. A SUGGESTED fact is
+ * weaker still: nobody on the project has said it, and its marker says so.
  *
  * Extracted facts render exactly as before, byte for byte, so no existing
  * prompt or fixture changes.
@@ -569,13 +675,10 @@ export function renderFacts(facts: KnownFact[]): string {
     return "(none established yet)";
   }
   return facts
-    .map((f) => {
-      const asserted =
-        f.origin === "founder"
-          ? ", asserted by the founder, not extracted"
-          : "";
-      return `- ${f.key}: ${f.value} (confidence ${f.confidence}${asserted})`;
-    })
+    .map(
+      (f) =>
+        `- ${f.key}: ${f.value} (confidence ${f.confidence}${originNote(f.origin)})`
+    )
     .join("\n");
 }
 
@@ -698,6 +801,24 @@ export type GateDeps = {
 
 export type EvaluateGateInput = BuildGatePromptInput;
 
+/** PURE. The criteria whose fact is only a suggestion, with that fact's key. */
+function suggestedOnlyCriteria(
+  criteria: readonly ExitCriterion[],
+  facts: readonly KnownFact[]
+): ReadonlyMap<string, string> {
+  const suggestedKeys = new Set(
+    facts.filter((f) => !countsAsEstablished(f)).map((f) => f.key)
+  );
+  const byCriterion = new Map<string, string>();
+  for (const criterion of criteria) {
+    const factKey = criterionFactKey(criterion);
+    if (factKey && suggestedKeys.has(factKey)) {
+      byCriterion.set(criterion.id, factKey);
+    }
+  }
+  return byCriterion;
+}
+
 export async function evaluateGate(
   deps: GateDeps,
   input: EvaluateGateInput
@@ -733,6 +854,10 @@ export async function evaluateGate(
   return decideGate(parsed.data.evaluations, {
     criteria: meta,
     gate: input.phase.gate,
-    factCount: input.facts.length,
+    factCount: input.facts.filter(countsAsEstablished).length,
+    suggestedOnlyCriteria: suggestedOnlyCriteria(
+      input.phase.exitCriteria,
+      input.facts
+    ),
   });
 }

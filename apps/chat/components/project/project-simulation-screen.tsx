@@ -11,6 +11,7 @@ import {
 } from "@/lib/db/simulation-queries";
 import { describeSeedGap } from "@/lib/personas/simulation-gaps";
 import { toSimulationPersonas } from "@/lib/personas/simulation-input";
+import { countsAsEstablished } from "@/lib/phases/types";
 import { getRequestSession } from "@/lib/request-session";
 
 /**
@@ -139,7 +140,11 @@ async function ProjectSimulationContent({
         )}
         <SimulationPanel
           history={history}
-          initialPitch={defaultPitch(facts, project.instructions)}
+          initialPitch={defaultPitch(
+            // A suggestion is not the founder's pitch until they have said it.
+            facts.filter(countsAsEstablished),
+            project.instructions
+          )}
           projectId={projectId}
         />
       </div>

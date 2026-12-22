@@ -41,7 +41,7 @@ import {
   type DirectiveTarget,
   toPhaseGateState,
 } from "./directive";
-import { extractFacts, reconcileFacts } from "./extract";
+import { extractFacts, holdsSuggestion, reconcileFacts } from "./extract";
 import { documentMarker, evaluateGate, failClosedVerdict } from "./gate";
 import {
   chargeUsageTo,
@@ -49,11 +49,13 @@ import {
   createModelGateJudge,
 } from "./model-adapters";
 import { humanizeCriterionId, trustedCriterionStatuses } from "./rail";
-import type {
-  CriterionStatus,
-  GateVerdict,
-  PhaseDefinition,
-  TranscriptTurn,
+import {
+  type CriterionStatus,
+  countsAsEstablished,
+  type FactOrigin,
+  type GateVerdict,
+  type PhaseDefinition,
+  type TranscriptTurn,
 } from "./types";
 
 const log = createModuleLogger("phases:runtime");
@@ -267,7 +269,7 @@ function toStoredFacts(
     updatedAt: Date;
     phaseKey: string;
     embedding?: number[] | null;
-    origin?: "extracted" | "founder";
+    origin?: FactOrigin;
   }[]
 ): StoredFact[] {
   return rows.map((r) => ({
@@ -490,6 +492,9 @@ export async function buildPhaseSystemBlock({
       workflowComplete: resolution.workflowComplete,
       target,
       openFieldworkTitles: openFieldworkTitles(phase, statuses),
+      suggestedFactKeys: storedFacts
+        .filter((fact) => !countsAsEstablished(fact))
+        .map((fact) => fact.key),
     }),
   });
 }
@@ -703,7 +708,8 @@ async function runPhasePass({
     confidence: r.confidence,
     // Same omission, same fix. The extractor is shown the known facts through
     // the same `renderFacts`, and it decides whether to overwrite them — so it
-    // needs to know which ones a founder put there by hand.
+    // needs to know which ones a founder put there by hand, and which ones are
+    // only suggestions.
     origin: r.origin,
   }));
 
@@ -728,6 +734,7 @@ async function runPhasePass({
     getLanguageModel(config.ai.workflows.extract, "extract"),
   ]);
 
+  const turn = lastExchange(chatTranscript);
   const extracted = await extractFacts(
     {
       extract: createModelFactExtractor({
@@ -753,12 +760,29 @@ async function runPhasePass({
     {
       phase,
       personaPrompt: loadPersonaPrompt(),
-      turn: lastExchange(chatTranscript),
+      turn,
       knownFacts: known,
     }
   );
 
-  const { inserts, updates } = reconcileFacts(known, extracted);
+  // A guarded project stores only words found in the founder's half of the
+  // exchange the extractor read. Guarded is read off the stored facts for now;
+  // the pull request that adds the pick makes it last for the project's life
+  // (docs/specs/market-idea-finding.md, rule 4).
+  const { inserts, updates, skipped } = reconcileFacts(known, extracted, {
+    guarded: holdsSuggestion(known),
+    turn,
+  });
+  const notStated = skipped
+    .filter((s) => s.why === "not-stated-by-founder")
+    .map((s) => s.key);
+  if (notStated.length > 0) {
+    // Keys only: the text is the founder's, or a suggestion.
+    log.info(
+      { projectId, phaseKey: phase.key, keys: notStated },
+      "extracted facts not stored — the founder did not state them in this exchange"
+    );
+  }
   const factsChanged = inserts.length + updates.length;
   await upsertProjectFacts({
     projectId,

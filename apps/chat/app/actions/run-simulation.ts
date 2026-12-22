@@ -15,6 +15,7 @@ import {
 import { env } from "@/lib/env";
 import type { SimulationSeedGap } from "@/lib/personas/simulation-gaps";
 import { toSimulationPersonas } from "@/lib/personas/simulation-input";
+import { countsAsEstablished } from "@/lib/phases/types";
 import { createSidecarSimulationRunner } from "@/lib/research/sidecar-simulation";
 import type { SimulationOutcome } from "@/lib/research/simulation";
 import {
@@ -193,7 +194,11 @@ export async function runProjectSimulation({
       // single agent") with no sidecar call and no row written. Two guards for
       // one rule is how they drift.
       personas: seeded.personas,
-      facts: facts.map((fact) => ({ key: fact.key, value: fact.value })),
+      // The agents are told these are "already established about the product", so
+      // a suggestion from market idea finding is left out.
+      facts: facts
+        .filter(countsAsEstablished)
+        .map((fact) => ({ key: fact.key, value: fact.value })),
       pitch,
       rounds: DEFAULT_ROUNDS,
     }

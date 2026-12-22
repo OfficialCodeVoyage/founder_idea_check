@@ -111,26 +111,48 @@ The origin is a two-value union written out in `lib/phases/types.ts::KnownFactSc
 `gate.ts::renderFacts` marks only `founder`: a third value would reach the judge looking extracted. Fix: one
 `FACT_ORIGINS` const in `types.ts` that all of them derive from (`lib/export/grounding.ts::FactOrigin` already derives),
 an exhaustive `switch` in `renderFacts`, and migration `0056` with the CHECK `ProjectFact_origin_known` (`DO` block;
-`ProjectFact_origin_coherent` still holds). Then:
+`ProjectFact_origin_coherent` still holds). One function beside the const, `countsAsEstablished`, says which origins count.
+Then:
 1. `renderFacts` appends ", suggested by market idea finding from public posts; not stated by the founder; not
    evidence". It reaches the judge, the extractor and the per-turn block (`context.ts`), as Incident 5 requires, and
    `lib/phases/directive.ts` tells the interviewer to ask for both facts in the founder's own words.
 2. `evaluateGate` leaves `idea-finding` facts out of `factCount`: a project holding only them BLOCKs `no-facts-yet`.
 3. `decideGate` gains `suggestedOnlyCriteria`, ids that `evaluateGate` works out (`GateCriterionMeta` has no fact key):
-   an `artifact-exists` criterion whose fact is `idea-finding` drops from `met` to `partial` (gap: "the founder's own
-   statement of <key>"), and a blocking partial BLOCKs.
-4. The founder's words take over, and only theirs:
-   - `extract.ts::reconcileFacts` lets an extraction replace an `idea-finding` fact in its own branch, before the
-     "unchanged" and confidence tests, but only when its `evidence` is found (after `norm`) in the founder's own turn.
-     It also reads the assistant's reply, so an interviewer repeating the suggestion would otherwise launder it.
+   a criterion that names a fact (`artifact-exists`, or `metric-threshold` by its metric) which is `idea-finding` drops from
+   `met` to `partial`, and a blocking partial BLOCKs. `tolerateBlockingPartials` never applies to it. Whatever label the
+   judge gave, the gap is "the founder's own statement of <key>" and the question asks for the founder's own words: the
+   judge's own question may be a yes/no one about the suggestion, whose answer never counts.
+4. The founder's words take over, and only theirs. The project is **guarded**, and then:
+   - `extract.ts::reconcileFacts` stores an extraction, under any key, only when `founder-words.ts::founderWordsFor` finds
+     the founder's own words behind it. Each part of the `evidence` (split at an ellipsis; compared after `norm`, without
+     case, outer punctuation or a leading "USER:") must stand in the founder's own message. The extractor also reads the
+     assistant's reply, so an interviewer repeating the suggestion would otherwise launder it, as that fact or as another.
+     The words must also share a telling word with the value: agreement at any length ("yes, that is exactly the problem")
+     is found in the founder's turn, but it states nothing.
+   - The stored value is those words, never the extractor's rewrite, which can claim more than was said.
+   - An `idea-finding` fact is replaced before the "unchanged" and confidence tests. A refused fact is logged by key.
    - `buildExtractionPrompt` says "do not repeat unchanged". When such a fact is present, and only then, it adds: emit
-     the founder's restatement even if the value is the same.
+     the founder's restatement even if the value is the same, quote every fact from the founder, and nothing for a bare
+     agreement.
+   - **How long it lasts (PR 3, with `pickCandidate`, the first code that can write the origin).** PR 1 passes `guarded`
+     when a stored fact is a suggestion. That ends when the last one is replaced or deleted, and the interviewer has read
+     them all. So for a project that a `ProblemCandidate.pickedProjectId` points to, PR 3 guards **every key until both
+     `problem_statement` and `target_user` are established, and those two keys for good**. Not every key for good: later
+     phases store facts the extractor works out or the founder accepts ("yes, use that" to a drafted positioning), and
+     those would be refused for ever. That PR feeds it to `reconcileFacts` and to the extraction prompt, with tests: both
+     deleted, every key is still guarded; both established, only the two are. Deleting a run must not lift it.
    - `lib/db/fact-upsert.ts::PROJECT_FACT_UPSERT_SET` never writes `origin`, so the row would stay `idea-finding` and
      BLOCK for ever. It must turn that value into `extracted` and leave the others alone.
    - Correct on the facts screen also works: `correctProjectFact` makes the fact the founder's.
-5. Export: `originOf` carries it, no confidence band (the number is the system's), `FACTS.md` and the PRD mark it, and
-   `decideExportReadiness` does not count it, so a project holding only suggestions is refused like an empty one.
-   ADR-0007 records all this; it extends ADR-0003, which is not edited.
+5. Export: `originOf` carries it, no confidence band (the number is the system's), `FACTS.md`, the PRD and the exported
+   `CLAUDE.md` mark it, it stays on the list of open questions, and `decideExportReadiness` does not count it, so a project
+   holding only suggestions is refused like an empty one.
+6. Other readers of the facts: the persona (`lib/personas/runtime.ts::toStoredFacts` drops the origin, so an unmarked
+   suggestion would be an "established fact" there), its trigger, the simulation's agents and its default pitch leave
+   suggestions out. The canvas marks them. The search text of "Businesses for sale" keeps them: it is a search, never
+   evidence.
+
+ADR-0007 records all this; it extends ADR-0003, which is not edited.
 
 ## Sources (terms and API docs read 2026-11-12, not re-read since; probes used generic queries only)
 | Source | What we take | Terms verdict + URL | Limits |
@@ -191,18 +213,19 @@ refused.
 4. `gate.test.ts`: with only those facts, a stub judge saying all `met` still BLOCKs (`no-facts-yet`); with one
    extracted fact added, `problem-statement` is `partial`. `extract.test.ts`: the founder's words replace an
    `idea-finding` fact, the assistant's do not. `fact-upsert.test.ts`: the origin changes with them. `runtime.test.ts`:
-   the marker reaches the judge and the extractor.
+   the marker reaches the judge and the extractor, and beside a suggestion only the founder's words are stored.
 5. Another user's run or candidate answers "not found"; `spentCents` equals the drop in `UserCredit.credits`.
 6. `bun run verify`, `bun run test:unit` and the sidecar's pytest pass.
 
 ## Build order (seven small PRs; each leaves `main` working and passes `verify` and its tests)
-1. **Origin safeguards:** rules 1–5, `norm`, fact row, migration `0056`, ADR-0007, `CONTEXT.md`, `docs/DATABASE.md`,
-   `.claude/rules/phases-gate.md`. Nothing writes the origin yet. *Verify:* "Done when" 4 and the export tests; replay
-   the chain on a throwaway database.
+1. **Origin safeguards:** rules 1–6, `norm` (`lib/utils/norm.ts`), fact row, migration `0056`, ADR-0007, `CONTEXT.md`,
+   `docs/DATABASE.md`, `.claude/rules/phases-gate.md`. Nothing writes the origin yet. *Verify:* "Done when" 4 and the
+   export tests; replay the chain on a throwaway database.
 2. **Sidecar:** the options, `thread_id`, `/v1/communities`, `apps/research/README.md`, `THIRD_PARTY-research.md`, the
    route list in `docs/ARCHITECTURE.md`. Requests without the new options behave as today. *Verify:* pytest, no network.
 3. **Storage:** the stored shapes (`types.ts`), both tables, migration `0057`, the queries, `docs/DATABASE.md`,
-   `CONTEXT.md`. *Verify:* replay; there, another user's id finds nothing and a second pick adds no project.
+   `CONTEXT.md`, and the lasting guard (rule 4). *Verify:* replay; there, another user's id finds nothing and a second pick
+   adds no project; the guard's test.
 4. **Pure core:** plan schema, relevance, clustering, `verifyQuote`, `scoreCandidate`, the module's row in
    `docs/ARCHITECTURE.md`. *Verify:* "Done when" 2.
 5. **Run engine:** steps, time limits, model calls, spend, lane report, the flag (off), and

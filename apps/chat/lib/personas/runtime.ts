@@ -14,6 +14,7 @@ import {
   loadPrompt,
   toTranscript,
 } from "@/lib/phases/runtime";
+import { countsAsEstablished } from "@/lib/phases/types";
 import {
   describePersonaWriteFailure,
   type PersonaPersistence,
@@ -147,7 +148,9 @@ export async function regeneratePersona(
     {
       personaPrompt: loadPersonaPrompt(),
       phasePrompt: loadPrompt(PHASE_THREE.promptFile),
-      facts: toStoredFacts(factRows),
+      // A suggestion from market idea finding grounds nothing: the prompt calls
+      // these "established facts", and the refusal below the minimum counts them.
+      facts: toStoredFacts(factRows.filter(countsAsEstablished)),
       transcript: toTranscript(projectMessages),
       latestUserMessage: input.latestUserMessage,
       previous: existing?.artifact?.persona ?? null,

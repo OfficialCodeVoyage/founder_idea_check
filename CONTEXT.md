@@ -17,7 +17,8 @@ Use these words in code, UI and docs. Definitions come from the code named in ea
 | Obstacle | What stands in the way of a non-PASS verdict, as data: `evidence-missing`, `fieldwork-required`, `not-evaluable`, `no-facts-yet`, `judge-incomplete`, `phase-misconfigured`, `advisory-only`. | not the same as the missing list |
 | Attempt | One stored gate run for a phase, kept as the refusal ledger (`ProjectPhaseAttempt`). | `ProjectPhase` is current state, not history |
 | Fact | A `key = value` the project has established, with a 0–100 confidence (`ProjectFact`). Keys are snake_case and belong to exactly one phase. | not "memory", not "note" |
-| Origin | Who asserted a fact: `extracted` (by the extractor) or `founder` (typed or corrected by hand). | not the source of a signal |
+| Origin | Who asserted a fact: `extracted` (by the extractor), `founder` (typed or corrected by hand) or `idea-finding` (nobody yet: a suggestion). The list is `lib/phases/types.ts::FACT_ORIGINS`. | not the source of a signal |
+| Suggestion | A fact of origin `idea-finding`: market idea finding proposed it from public posts, and the founder has not said it. It is stored and shown, marked, but never counts as established (`countsAsEstablished`, ADR-0007) until the founder states it in their own words or corrects it. | never "evidence", not a "low-confidence fact" |
 | Extraction | The post-turn LLM pass that proposes facts from the conversation, with a quote as evidence (`lib/phases/extract.ts`). | not research |
 | Unblocking task | A founder to-do derived from a BLOCK verdict, id `phaseKey::criterionId::kind` (`ProjectTask`, `lib/ultraplan/`). | not a chat "task" from ChatJS |
 | Persona | An evidence-backed description of a target customer; every attribute carries a source (`lib/personas/types.ts`). | never an invented customer |

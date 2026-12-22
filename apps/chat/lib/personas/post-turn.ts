@@ -5,6 +5,7 @@ import { getPersonaDocumentsByProjectId } from "@/lib/db/queries";
 import { createModuleLogger } from "@/lib/logger";
 import { generateUUID } from "@/lib/utils";
 import type { PhasePassOutcome } from "../phases/runtime";
+import { countsAsEstablished } from "../phases/types";
 import { regeneratePersona } from "./runtime";
 import { decidePersonaRegeneration } from "./trigger";
 
@@ -53,10 +54,12 @@ export async function runPostTurnPersonaPass({
   }
 
   try {
-    const [factRows, personaRows] = await Promise.all([
+    const [storedFacts, personaRows] = await Promise.all([
       getProjectFacts({ projectId }),
       getPersonaDocumentsByProjectId({ projectId, userId }),
     ]);
+    // The same facts `regeneratePersona` reads: suggestions ground nothing.
+    const factRows = storedFacts.filter(countsAsEstablished);
 
     // Grouped per documentId, NOT flattened. `latestPersonaVersion` orders a
     // flat set, so over multiple persona documents it would return whichever

@@ -72,6 +72,27 @@ describe("buildHandoff — refusal is the fail-closed default", () => {
     }
   });
 
+  it("refuses a project that holds only suggestions, like an empty one", () => {
+    // Market idea finding stores two facts nobody on the project has stated.
+    // Counting them would unlock a repository built on public posts.
+    const outcome = buildHandoff(
+      input({
+        facts: [
+          {
+            ...fact("problem_statement", "Night audit takes hours", 40),
+            origin: "idea-finding",
+          },
+          {
+            ...fact("target_user", "Hotel night auditors", 40),
+            origin: "idea-finding",
+          },
+        ],
+      })
+    );
+    expect(outcome.status).toBe("refused");
+    expect(outcome.readiness).toMatchObject({ level: "empty", factCount: 0 });
+  });
+
   it("does NOT refuse a project with a single fact — partial is legitimate", () => {
     expect(buildHandoff(input()).status).toBe("ready");
   });

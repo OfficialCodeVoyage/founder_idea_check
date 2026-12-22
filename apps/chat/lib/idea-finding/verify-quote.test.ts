@@ -117,6 +117,12 @@ describe("verifyQuote", () => {
       "We would never pay for the U.S. Army version of this tool.",
     ],
     [
+      "an abbreviation in lower case",
+      "we never agree with mr. smith about the night audit.",
+      "smith about the night audit",
+      "we never agree with mr. smith about the night audit.",
+    ],
+    [
       "a range",
       "The audit takes 3–5 hours of the night shift.",
       "5 hours of the night shift",
@@ -136,6 +142,18 @@ describe("verifyQuote", () => {
     ],
   ])("shows the whole sentence around %s", (_, snippet, quote, shown) => {
     expect(quoted(snippet, quote)).toBe(shown);
+  });
+
+  it("ends a sentence at a full stop before a lower-case letter", () => {
+    // Typed with no capitals, as many posts are.
+    const post = `we do not need a better audit tool. it works. night audit takes me three hours. ${"i do it alone and nobody helps. ".repeat(10)}`;
+
+    expect(quoted(post, "need a better audit tool")).toBe(
+      "we do not need a better audit tool."
+    );
+    expect(quoted(post, "night audit takes me three hours")).toBe(
+      "night audit takes me three hours."
+    );
   });
 
   it("drops what cuts a word, or stands in too long a sentence", () => {

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
+import io
+import json
+import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -14,7 +18,7 @@ from app.errors import (
     SourceSchemaDrift,
     SourceUnavailable,
 )
-from app.http import _classify, _is_private_http
+from app.http import _classify, _is_private_http, get_json
 from app.sources import (
     arctic_shift,
     github,
@@ -2108,3 +2112,83 @@ class TestArcticShiftCommunities:
             "unanswered",
         ]
         assert "time for this check ran out" in answers[-1]["reason"]
+
+
+# ── THE CONNECTION ITSELF: below `get_json`, so the real `_request` runs. ────
+
+
+class _Body(io.BytesIO):
+    """What `urlopen` returns; `cut` makes reading it fail as a dropped body does."""
+
+    status = 200
+
+    def __init__(self, payload=None, *, cut: Exception | None = None) -> None:
+        super().__init__(json.dumps(payload).encode())
+        self._cut = cut
+
+    def read(self, *args):
+        if self._cut is not None:
+            raise self._cut
+        return super().read(*args)
+
+
+def _urlopen(monkeypatch, *answers) -> list[str]:
+    """Replace `urlopen`: each answer is raised or returned in turn (the last one
+    repeats). Returns the urls asked for."""
+    queue, asked = list(answers), []
+
+    def fake(request, timeout=None):
+        asked.append(request.full_url)
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    return asked
+
+
+#: Built per test: a fake response is closed by the request that reads it.
+_DROPPED = [
+    lambda: http.client.RemoteDisconnected("Remote end closed connection without response"),
+    lambda: ConnectionResetError(54, "Connection reset by peer"),
+    lambda: http.client.BadStatusLine("garbage"),
+    lambda: _Body(cut=http.client.IncompleteRead(b'{"data": [', 100)),
+    lambda: _Body(cut=ConnectionResetError(54, "Connection reset by peer")),
+]
+_DROPPED_IDS = ["remote-disconnected", "reset", "bad-status", "incomplete-body", "reset-mid-body"]
+
+
+class TestADroppedConnection:
+    """urllib wraps none of these, so they used to fly past every `SourceError`."""
+
+    @pytest.mark.parametrize("answer", _DROPPED, ids=_DROPPED_IDS)
+    def test_is_a_source_that_is_unavailable(self, monkeypatch, answer):
+        _urlopen(monkeypatch, answer())
+        with pytest.raises(SourceUnavailable) as caught:
+            get_json("https://example.test/x")
+        assert caught.value.kind == "unavailable"
+
+    @pytest.mark.parametrize("answer", _DROPPED, ids=_DROPPED_IDS)
+    def test_leaves_only_that_community_unanswered(self, monkeypatch, answer):
+        asked = _urlopen(
+            monkeypatch, _Body(_listing("hotels")), answer(), _Body(_listing("motels"))
+        )
+        answers = arctic_shift.ArcticShiftSource().check_communities(
+            ["hotels", "travel", "motels"],
+            clock=_Clock(),
+            limiter=_FreeLimiter(),
+            cooldown=arctic_shift._Cooldown(),
+        )
+        assert [entry["status"] for entry in answers] == ["kept", "unanswered", "kept"]
+        assert "could not be reached" in answers[1]["reason"]
+        assert len(asked) == 3
+
+    def test_fails_a_recent_read_as_unavailable(self, monkeypatch):
+        _urlopen(monkeypatch, _DROPPED[0]())
+        with pytest.raises(SourceUnavailable) as caught:
+            arctic_shift.ArcticShiftSource().fetch(
+                _recent_query(), limiter=_FreeLimiter(), cooldown=arctic_shift._Cooldown()
+            )
+        assert "newest comments of r/hotels" in caught.value.detail
+        assert "https://" not in caught.value.detail

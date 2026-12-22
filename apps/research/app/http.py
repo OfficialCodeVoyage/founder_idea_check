@@ -39,6 +39,7 @@ everything else raises `SourceUnavailable`. Nothing degrades to an empty result.
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import socket
@@ -290,6 +291,13 @@ def _request(
         raise SourceUnavailable(f"Could not reach {url}: {error.reason}") from error
     except TimeoutError as error:
         raise SourceUnavailable(f"Timed out after {timeout}s reaching {url}.") from error
+    except (OSError, http.client.HTTPException) as error:
+        # A connection that breaks once the request has left (closed without an
+        # answer, reset, or cut off mid-body). urllib wraps none of these, and a
+        # caller that handles `SourceError` would lose everything it had collected.
+        raise SourceUnavailable(
+            f"The connection to {url} broke: {type(error).__name__}: {error}"
+        ) from error
 
     # A 2xx is not automatically a result. DuckDuckGo serves its anomaly
     # challenge as HTTP 202 with a body that contains no results at all, which

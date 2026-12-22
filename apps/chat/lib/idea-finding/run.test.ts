@@ -1190,6 +1190,8 @@ describe("an address in a text", () => {
   it.each([
     "booking.com/partner",
     "booking.com//partner",
+    "booking.com./partner",
+    "booking.com.:8080",
     "booking.com?ref=me",
     "https://booking.com",
     "ftp://booking.com",

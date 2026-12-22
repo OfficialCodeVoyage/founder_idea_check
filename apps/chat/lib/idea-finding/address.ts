@@ -8,9 +8,12 @@
 /** A full link, an e-mail address or a user's name. */
 const LINKED = /https?:|:\/\/|@|\bu\/\w/i;
 
-/** Words with dots between them, "app.example.com", and what follows at once. */
+/**
+ * Words with dots between them, "app.example.com", and what follows at once. A
+ * site also answers to its name with a full stop behind it: "example.com./buy".
+ */
 const DOTTED =
-  /[\p{L}\p{N}][\p{L}\p{N}-]*(?:\.[\p{L}\p{N}][\p{L}\p{N}-]*)+(?=(?<rest>(?:[/\\?#:]\S*)?))/gu;
+  /[\p{L}\p{N}][\p{L}\p{N}-]*(?:\.[\p{L}\p{N}][\p{L}\p{N}-]*)+(?=(?<rest>(?:\.*[/\\?#:]\S*)?))/gu;
 const LETTER = /\p{L}/u;
 /** "/buy", "?ref=me" and ":8080", but not the "?" that ends a question. */
 const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;

@@ -222,7 +222,8 @@ N+1's system prompt.
    transcript to `GATE_TRANSCRIPT_BUDGET_TOKENS`.
 3. Extraction: `extractFacts` runs on `lastExchange(chatTranscript)` through `createModelFactExtractor` (model
    `config.ai.workflows.extract`); `sanitizeFacts` keeps only the phase's `factKeys`; `reconcileFacts` skips a key whose
-   stored `origin` is `founder`, an unchanged value, or a lower confidence; `upsertProjectFacts` writes. Failure
+   stored `origin` is `founder`, a suggestion (`idea-finding`) the founder did not state in this exchange, an unchanged
+   value, or a lower confidence; `upsertProjectFacts` writes. Failure
    returns zero facts, never throws.
 4. `backfillFactEmbeddings` embeds new rows when `getEmbeddingProvider()` is configured; usage goes to the accumulator.
 5. The facts are re-read (with `origin`) and `evaluateGate` builds the judge prompt (`buildGatePrompt`: persona prompt,
@@ -345,7 +346,7 @@ N+1's system prompt.
   (`apps/chat/lib/phases/directive.ts::toPhaseGateState`).
 
 **Fact with origin:**
-- Purpose: a `key = value` with 0-100 confidence and `origin` (`extracted` or `founder`).
+- Purpose: a `key = value` with 0-100 confidence and `origin` (`extracted`, `founder` or `idea-finding`, a suggestion that never counts).
 - Examples: `apps/chat/lib/db/schema.ts` (`projectFact`), `apps/chat/lib/db/fact-assertion.ts`,
   `apps/chat/app/actions/correct-fact.ts`.
 - Pattern: the upsert SQL is dumb (`apps/chat/lib/db/fact-upsert.ts`); all judgement is in `reconcileFacts` and

@@ -111,26 +111,36 @@ The origin is a two-value union written out in `lib/phases/types.ts::KnownFactSc
 `gate.ts::renderFacts` marks only `founder`: a third value would reach the judge looking extracted. Fix: one
 `FACT_ORIGINS` const in `types.ts` that all of them derive from (`lib/export/grounding.ts::FactOrigin` already derives),
 an exhaustive `switch` in `renderFacts`, and migration `0056` with the CHECK `ProjectFact_origin_known` (`DO` block;
-`ProjectFact_origin_coherent` still holds). Then:
+`ProjectFact_origin_coherent` still holds). One function beside the const, `countsAsEstablished`, says which origins count.
+Then:
 1. `renderFacts` appends ", suggested by market idea finding from public posts; not stated by the founder; not
    evidence". It reaches the judge, the extractor and the per-turn block (`context.ts`), as Incident 5 requires, and
    `lib/phases/directive.ts` tells the interviewer to ask for both facts in the founder's own words.
 2. `evaluateGate` leaves `idea-finding` facts out of `factCount`: a project holding only them BLOCKs `no-facts-yet`.
 3. `decideGate` gains `suggestedOnlyCriteria`, ids that `evaluateGate` works out (`GateCriterionMeta` has no fact key):
-   an `artifact-exists` criterion whose fact is `idea-finding` drops from `met` to `partial` (gap: "the founder's own
-   statement of <key>"), and a blocking partial BLOCKs.
+   a criterion that names a fact (`artifact-exists`, or `metric-threshold` by its metric) which is `idea-finding` drops from
+   `met` to `partial` (gap: "the founder's own statement of <key>"), and a blocking partial BLOCKs.
+   `tolerateBlockingPartials` never applies to it.
 4. The founder's words take over, and only theirs:
    - `extract.ts::reconcileFacts` lets an extraction replace an `idea-finding` fact in its own branch, before the
      "unchanged" and confidence tests, but only when its `evidence` is found (after `norm`) in the founder's own turn.
-     It also reads the assistant's reply, so an interviewer repeating the suggestion would otherwise launder it.
+     It also reads the assistant's reply, so an interviewer repeating the suggestion would otherwise launder it. The new
+     value must also share a word with that evidence: a founder's "yes" to the suggestion is found in their turn, but it
+     states nothing, and would otherwise store the suggestion as their words.
    - `buildExtractionPrompt` says "do not repeat unchanged". When such a fact is present, and only then, it adds: emit
-     the founder's restatement even if the value is the same.
+     the founder's restatement even if the value is the same, in their words, and nothing for a bare agreement.
    - `lib/db/fact-upsert.ts::PROJECT_FACT_UPSERT_SET` never writes `origin`, so the row would stay `idea-finding` and
      BLOCK for ever. It must turn that value into `extracted` and leave the others alone.
    - Correct on the facts screen also works: `correctProjectFact` makes the fact the founder's.
-5. Export: `originOf` carries it, no confidence band (the number is the system's), `FACTS.md` and the PRD mark it, and
-   `decideExportReadiness` does not count it, so a project holding only suggestions is refused like an empty one.
-   ADR-0007 records all this; it extends ADR-0003, which is not edited.
+5. Export: `originOf` carries it, no confidence band (the number is the system's), `FACTS.md`, the PRD and the exported
+   `CLAUDE.md` mark it, it stays on the list of open questions, and `decideExportReadiness` does not count it, so a project
+   holding only suggestions is refused like an empty one.
+6. Other readers of the facts: the persona (`lib/personas/runtime.ts::toStoredFacts` drops the origin, so an unmarked
+   suggestion would be an "established fact" there), its trigger, the simulation's agents and its default pitch leave
+   suggestions out. The canvas marks them. The search text of "Businesses for sale" keeps them: it is a search, never
+   evidence.
+
+ADR-0007 records all this; it extends ADR-0003, which is not edited.
 
 ## Sources (terms and API docs read 2026-11-12, not re-read since; probes used generic queries only)
 | Source | What we take | Terms verdict + URL | Limits |
@@ -196,8 +206,8 @@ refused.
 6. `bun run verify`, `bun run test:unit` and the sidecar's pytest pass.
 
 ## Build order (seven small PRs; each leaves `main` working and passes `verify` and its tests)
-1. **Origin safeguards:** rules 1–5, `norm`, fact row, migration `0056`, ADR-0007, `CONTEXT.md`, `docs/DATABASE.md`,
-   `.claude/rules/phases-gate.md`. Nothing writes the origin yet. *Verify:* "Done when" 4 and the export tests; replay
+1. **Origin safeguards:** rules 1–6, `norm` (`lib/utils/norm.ts`), fact row, migration `0056`, ADR-0007, `CONTEXT.md`,
+   `docs/DATABASE.md`, `.claude/rules/phases-gate.md`. Nothing writes the origin yet. *Verify:* "Done when" 4 and the export tests; replay
    the chain on a throwaway database.
 2. **Sidecar:** the options, `thread_id`, `/v1/communities`, `apps/research/README.md`, `THIRD_PARTY-research.md`, the
    route list in `docs/ARCHITECTURE.md`. Requests without the new options behave as today. *Verify:* pytest, no network.

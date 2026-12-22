@@ -7,6 +7,16 @@ are written and tested against it:
     <- {"ok": true,  "source_id": "...", "signals": [...]}
      | {"ok": false, "source_id": "...", "kind": "...", "detail": "..."}
 
+A signal may carry `thread_id`, only when the request's options asked for a read
+that names threads. A second route says which proposed subreddits are real (the
+app does not call it yet):
+
+    POST /v1/communities   {"names": ["..."]}
+    <- {"ok": true,  "source_id": "arctic-shift",
+        "communities": [{"name", "status": "kept" | "dropped" | "unanswered",
+                         "reason", "subreddit", "subscribers"}]}
+     | {"ok": false, "source_id": "arctic-shift", "kind": "...", "detail": "..."}
+
 NOTE THE STATUS CODE. An upstream failure — a 403 from an archive, a blocked
 DuckDuckGo ladder — comes back as HTTP 200 with `ok: false`, NOT as a 5xx. The
 sidecar succeeded at its job, which was to try the source and report honestly
@@ -22,6 +32,7 @@ import hmac
 import ipaddress
 import json
 import logging
+from dataclasses import replace
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -34,6 +45,7 @@ from .pipeline import dedupe, fusion, grounding, rerank
 from .schema import Candidate, QueryPlan, SourceItem, SubQuery, to_demand_signal
 from .simulation import personas as persona_lib
 from .simulation.oasis_runner import SimulationUnavailable, run_simulation
+from .sources.arctic_shift import MAX_COMMUNITY_NAMES
 from .sources.base import SourceQuery
 from .sources.registry import ALL_DESCRIPTORS, find_descriptor, resolve_permitted_source
 
@@ -50,9 +62,10 @@ log = logging.getLogger("research.sidecar")
 # WHO MAY SPEND THIS PROCESS'S KEYS.
 #
 # `/v1/simulate` spends `OPENAI_API_KEY` and `/v1/signals` spends `GITHUB_TOKEN`
-# (and is an open search proxy besides), so both require a caller this process
-# trusts. `/v1/health` stays open: it reports names and gate positions, never a
-# value, and it is what an operator reads to find out why a call was refused.
+# (and is an open search proxy besides, as `/v1/communities` is), so all three
+# require a caller this process trusts. `/v1/health` stays open: it reports names
+# and gate positions, never a value, and it is what an operator reads to find out
+# why a call was refused.
 #
 # THE RULE, in order:
 #   1. `RESEARCH_SIDECAR_TOKEN` set -> every caller must send
@@ -239,6 +252,10 @@ class SignalRequest(BaseModel):
     options: dict[str, Any] = Field(default_factory=dict)
 
 
+class CommunitiesRequest(BaseModel):
+    names: list[str] = Field(min_length=1, max_length=MAX_COMMUNITY_NAMES)
+
+
 class SimulationRequest(BaseModel):
     personas: list[dict[str, Any]] = Field(max_length=MAX_SIMULATION_PERSONAS)
     pitch: str = Field(min_length=1, max_length=MAX_SIMULATION_PITCH_CHARS)
@@ -342,6 +359,44 @@ def fetch_signals(source_id: str, request: SignalRequest) -> dict:
     }
 
 
+@app.post("/v1/communities", dependencies=[Depends(require_caller)])
+def communities(request: CommunitiesRequest) -> dict:
+    """Which of the proposed subreddits are real communities worth reading.
+
+    It asks the Reddit archive, so it sits behind the same gate as the
+    `arctic-shift` lane, and a refusal reads like that lane's.
+    """
+    try:
+        source = resolve_permitted_source("arctic-shift", SETTINGS)
+    except SourceError as error:
+        return _failure("arctic-shift", error.kind, error.detail)
+
+    try:
+        answers = source.check_communities(request.names)
+    except Exception as error:
+        return _failure(
+            "arctic-shift",
+            "schema-drift",
+            f"the community check raised {type(error).__name__}: {error}",
+        )
+    return {"ok": True, "source_id": "arctic-shift", "communities": answers}
+
+
+def _dedupe(items: list[SourceItem]) -> list[SourceItem]:
+    """`dedupe.dedupe_items`, comparing a comment by its body alone.
+
+    A comment's title is its thread's or its community's name, the same for every
+    comment there, and it outweighs a short body: two people who each wrote one
+    sentence would be merged into one. Other items are compared as they are.
+    """
+    compared = [
+        replace(item, title="", container=None, author=None) if item.title_is_context else item
+        for item in items
+    ]
+    kept = {id(item) for item in dedupe.dedupe_items(compared)}
+    return [item for item, seen in zip(items, compared, strict=True) if id(seen) in kept]
+
+
 def _pipeline(items: list[SourceItem], source: Any, request: SignalRequest) -> list[Candidate]:
     """Score, dedupe, fuse, ground. Pure functions, called in one place."""
     descriptor = source.descriptor
@@ -353,7 +408,7 @@ def _pipeline(items: list[SourceItem], source: Any, request: SignalRequest) -> l
         )
         item.engagement_score = rerank.engagement_score(item.engagement)
 
-    items = dedupe.dedupe_items(items)
+    items = _dedupe(items)
 
     plan = QueryPlan(
         raw_topic=request.query,

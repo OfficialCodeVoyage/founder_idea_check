@@ -97,6 +97,19 @@ class SourceMissingCredential(SourceError):
     kind = "missing-credential"
 
 
+class SourceBadOption(SourceError):
+    """The request carries a `SignalRequest.options` value the adapter does not
+    accept, or a date it cannot read.
+
+    REFUSED, NEVER IGNORED: an option that is silently dropped runs a different
+    search from the one asked for and reports it as the answer. `schema-drift`
+    on the wire, because the caller and the sidecar disagree about the contract
+    and the fix is a code change, not a retry.
+    """
+
+    kind = "schema-drift"
+
+
 class SourceSchemaDrift(SourceError):
     """The response parsed as JSON/XML but not into the shape we expect.
 

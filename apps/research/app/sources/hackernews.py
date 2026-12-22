@@ -14,7 +14,10 @@
 # dropped unless its TITLE shares a CONTENT word with the query (or two distinct
 # weak words), where stopwords, numbers and years, countries, file types,
 # research filler and broad tech words do not count; the story's text is never
-# read for this (`matches_a_content_word`, `_NEVER_TOKENS`).
+# read for this (`matches_a_content_word`, `_NEVER_TOKENS`). Added later:
+# `options["tags"] = "comment"` searches the text of comments instead, with its
+# own parser and neither of the two story rules (`parse_comments`), and a request
+# that names `tags` gets each item's `thread_id`.
 #
 #   gh api "repos/mvanhorn/last30days-skill/commits?path=skills/last30days/scripts/lib/hackernews.py&since=2026-08-18" --jq '.[].commit.message'
 # ─────────────────────────────────────────────────────────────────────────────
@@ -27,7 +30,7 @@ import html
 import re
 from urllib.parse import urlencode
 
-from ..errors import SourceSchemaDrift
+from ..errors import SourceBadOption, SourceSchemaDrift
 from ..http import get_json
 from ..schema import SourceItem
 from ..text.relevance import (
@@ -54,9 +57,34 @@ DESCRIPTOR = SourceDescriptor(
 ALGOLIA_SEARCH_URL = "https://hn.algolia.com/api/v1/search"
 
 #: Overfetch, then filter client-side. See the `points` trap below — this is the
-#: only way to apply a minimum-engagement filter at all.
+#: only way to apply a minimum-engagement filter at all. Stories only: comments
+#: have no filter that needs it.
 _OVERFETCH_MULTIPLIER = 2
 _MIN_STORY_POINTS = 2
+
+# ── WHAT IS SEARCHED: `options["tags"]`. ─────────────────────────────────────
+#
+# Stories by their TITLE, which is what a request with no option searches, or
+# COMMENTS by their text. A comment is where someone who does a job says what
+# goes wrong in it, often under a story about something else, so neither story
+# rule applies to it:
+#
+#   - `matches_a_content_word` reads a title, and a comment's title is its
+#     story's, not its author's words;
+#   - a comment has no points (live, 2026-12-21: `points: null` on every comment
+#     hit), so the points floor would drop all of them.
+#
+# A comment's words are matched loosely (`optionalWords`), so whether it is on
+# topic is for the caller to judge.
+_TAG_STORY = "story"
+_TAG_COMMENT = "comment"
+_TAGS = (_TAG_STORY, _TAG_COMMENT)
+#: The one attribute Algolia matches, per tag.
+_SEARCHED_ATTRIBUTE = {_TAG_STORY: "title", _TAG_COMMENT: "comment_text"}
+
+#: The title of a comment whose story has none in the answer: the app drops a
+#: signal without a title.
+_UNTITLED_COMMENT = "Comment on Hacker News"
 
 #: HN title conventions that would otherwise produce false keyword matches.
 _HN_PREFIXES = re.compile(r"^(Tell HN|Show HN|Ask HN|Launch HN)\s*:\s*", re.IGNORECASE)
@@ -74,6 +102,34 @@ def _strip_html(text: str) -> str:
     return _TAG_RE.sub("", _PARA_RE.sub("\n", text)).strip()
 
 
+def _comment_text(markup: str) -> str:
+    """PURE. A `comment_text` as the words its author wrote.
+
+    Tags come off BEFORE entities are decoded, the opposite of `_strip_html`: a
+    "<" the author typed arrives as `&lt;`, and decoding it first would make it
+    look like the start of a tag and cut the words after it ("rooms < $80 and >
+    $40" would lose its middle). A quote is checked against this text, so it
+    must not be altered.
+    """
+    return html.unescape(_TAG_RE.sub("", _PARA_RE.sub("\n", markup))).strip()
+
+
+def requested_tag(options: dict) -> str | None:
+    """PURE. `options["tags"]`, or None when the request named none.
+
+    Any other value is refused: searching stories for a caller that asked for
+    something else would report the wrong search as the answer.
+    """
+    if "tags" not in options:
+        return None
+    tag = options["tags"]
+    if tag not in _TAGS:
+        raise SourceBadOption(
+            f"Hacker News options.tags must be {_TAG_STORY!r} or {_TAG_COMMENT!r}, not {tag!r}."
+        )
+    return tag
+
+
 def _flatten_query(text: str) -> str:
     """Hyphens and commas tokenize awkwardly in Algolia.
 
@@ -84,7 +140,9 @@ def _flatten_query(text: str) -> str:
     return re.sub(r"[\-,/]+", " ", text).strip()
 
 
-def build_search_url(query: str, date_from: str, date_to: str, count: int) -> str:
+def build_search_url(
+    query: str, date_from: str, date_to: str, count: int, *, tags: str = _TAG_STORY
+) -> str:
     """PURE. Builds the Algolia URL, carrying both of upstream's hard-won traps.
 
     TRAP 1 — `points` IS NOT FILTERABLE. The HN Algolia index does not list
@@ -98,7 +156,9 @@ def build_search_url(query: str, date_from: str, date_to: str, count: int) -> st
     query matches no stories at all. Marking all but the first token as
     `optionalWords` makes Algolia rank by how many tokens match instead of
     requiring every one. The one token that stays required is the first CONTENT
-    word of the query, not simply its first word (`_content_word_first`).
+    word of the query, not simply its first word (`_content_word_first`). It
+    applies to comments too (live, 2026-12-21: "hotel front desk software" with
+    every word required found 2 comments in a year, with three optional 2,927).
 
     DEPARTURE FROM UPSTREAM — `restrictSearchableAttributes=title` IS set.
     Upstream leaves it off so that Ask HN / Show HN threads whose topic appears
@@ -110,16 +170,19 @@ def build_search_url(query: str, date_from: str, date_to: str, count: int) -> st
     Checked live on 2026-11-12 with the single-word query "reading": HTTP 200,
     7,903 hits restricted against 20,777 unrestricted, every returned title
     containing the word. `optionalWords` (TRAP 2) still applies, now to the title.
+
+    With `tags="comment"` the attribute is `comment_text` instead, and the page is
+    not over-fetched, since nothing is filtered out of it by rule.
     """
     flat = _flatten_query(query)
     params = {
         "query": flat,
-        "tags": "story",
-        "restrictSearchableAttributes": "title",
+        "tags": tags,
+        "restrictSearchableAttributes": _SEARCHED_ATTRIBUTE[tags],
         "numericFilters": (
             f"created_at_i>{_date_to_unix(date_from)},created_at_i<{_date_to_unix(date_to) + 86400}"
         ),
-        "hitsPerPage": str(count * _OVERFETCH_MULTIPLIER),
+        "hitsPerPage": str(count * _OVERFETCH_MULTIPLIER if tags == _TAG_STORY else count),
     }
     tokens = _content_word_first(flat.split())
     if len(tokens) > 1:
@@ -519,8 +582,8 @@ def matches_a_content_word(prepared: PreparedQuery, title: str) -> bool:
     return bool((weak or {_family(token) for token in query_tokens}) & in_title)
 
 
-def parse_hits(payload: object, query: str, limit: int) -> list[SourceItem]:
-    """PURE. Turns an Algolia response into SourceItems.
+def _hits(payload: object) -> list:
+    """PURE. The response's `hits`.
 
     Raises `SourceSchemaDrift` rather than returning `[]` when the payload is
     not the documented shape: an API that changed shape and an API that found
@@ -534,7 +597,17 @@ def parse_hits(payload: object, query: str, limit: int) -> list[SourceItem]:
     hits = payload.get("hits")
     if not isinstance(hits, list):
         raise SourceSchemaDrift("HN Algolia `hits` was not a list.")
+    return hits
 
+
+def parse_hits(
+    payload: object, query: str, limit: int, *, threaded: bool = False
+) -> list[SourceItem]:
+    """PURE. Turns an Algolia response of STORIES into SourceItems.
+
+    `threaded` names each story as its own thread.
+    """
+    hits = _hits(payload)
     prepared = PreparedQuery(query)
     items: list[SourceItem] = []
 
@@ -585,6 +658,7 @@ def parse_hits(payload: object, query: str, limit: int) -> list[SourceItem]:
                 why_relevant="Hacker News discussion",
                 snippet=(body or title)[:500],
                 metadata={"external_url": hit.get("url")},
+                thread_id=object_id if threaded else None,
             )
         )
         if len(items) >= limit:
@@ -593,10 +667,70 @@ def parse_hits(payload: object, query: str, limit: int) -> list[SourceItem]:
     return items
 
 
+def parse_comments(payload: object, query: str, limit: int) -> list[SourceItem]:
+    """PURE. Turns an Algolia response of COMMENTS into SourceItems.
+
+    The title is the story's and the snippet is the comment alone. A comment with
+    no words, no id or no story is left out: without its story, two comments of
+    one thread would later count as two threads. When there are hits and not one
+    of them is usable, that is a changed API shape and not an empty result.
+    """
+    hits = _hits(payload)
+    prepared = PreparedQuery(query)
+    items: list[SourceItem] = []
+
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        object_id = str(hit.get("objectID") or "").strip()
+        story_id = str(hit.get("story_id") or "").strip()
+        text = _comment_text(str(hit.get("comment_text") or ""))
+        if not (object_id and story_id and text):
+            continue
+
+        title = _HN_PREFIXES.sub("", str(hit.get("story_title") or "")).strip()
+        created = str(hit.get("created_at") or "")[:10] or None
+        items.append(
+            SourceItem(
+                item_id=f"HN{object_id}",
+                source="hackernews",
+                title=title or _UNTITLED_COMMENT,
+                body=text,
+                url=f"https://news.ycombinator.com/item?id={object_id}",
+                # Read for the per-author cap in `pipeline/fusion.py`, never sent on.
+                author=str(hit.get("author") or "") or None,
+                container="Hacker News",
+                published_at=created,
+                date_confidence="high" if created else "low",
+                relevance_hint=token_overlap_relevance(prepared, text),
+                why_relevant="Hacker News comment",
+                snippet=text[:500],
+                thread_id=story_id,
+                title_is_context=True,
+            )
+        )
+        if len(items) >= limit:
+            break
+
+    if hits and not items:
+        raise SourceSchemaDrift(
+            f"HN Algolia returned {len(hits)} comment hits and none had an objectID, a "
+            "story_id and comment_text together."
+        )
+    return items
+
+
 class HackerNewsSource:
     descriptor = DESCRIPTOR
 
     def fetch(self, query: SourceQuery) -> list[SourceItem]:
-        url = build_search_url(query.query, query.date_from, query.date_to, query.limit)
+        tag = requested_tag(query.options)
+        url = build_search_url(
+            query.query, query.date_from, query.date_to, query.limit, tags=tag or _TAG_STORY
+        )
         payload = get_json(url, timeout=30)
-        return parse_hits(payload, query.query, query.limit)
+        if tag == _TAG_COMMENT:
+            return parse_comments(payload, query.query, query.limit)
+        # `tags: "story"` is the same search as no option. Naming the thread is
+        # what lets a story and a comment under it count as one thread.
+        return parse_hits(payload, query.query, query.limit, threaded=tag == _TAG_STORY)

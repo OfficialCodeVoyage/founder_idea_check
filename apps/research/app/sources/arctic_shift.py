@@ -5,7 +5,9 @@
 # See THIRD_PARTY-research.md, "Arctic Shift source".
 #
 # API contract read from repos/ArthurHeitmann/arctic_shift @ api/README.md
-# (2026-08-09) and verified live against the running service.
+# (2026-08-09) and verified live against the running service. The comment search
+# and the subreddit search were written from the same README on 2026-12-21, when
+# the archive answered HTTP 500 to everything: NOT VERIFIED LIVE.
 # ─────────────────────────────────────────────────────────────────────────────
 """Reddit history via the Arctic Shift archive.
 
@@ -24,6 +26,11 @@ so this adapter REFUSES a query with no subreddits rather than quietly returning
 the newest posts from nowhere in particular — an unscoped result would look like
 a search that found little, when in fact no search happened.
 
+THE ONE READ WITHOUT WORDS is asked for by name: `options.recent` with a `kind`
+returns the newest posts or comments of EXACTLY ONE community, over the last
+year at most (`recent_read`). That is a reading of one named community, not a
+search, and it is never what a request gets by leaving something out.
+
 THE USERNAME NEVER ENTERS THE PROCESS. Dropping `author` at parse time would
 already keep it out of storage; this adapter does better: `fields` is a
 documented request parameter, so the archive is asked for a field list that
@@ -35,6 +42,7 @@ by discipline.
 from __future__ import annotations
 
 import datetime
+import html
 import logging
 import re
 import threading
@@ -44,6 +52,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from ..errors import (
+    SourceBadOption,
     SourceBlocked,
     SourceError,
     SourceRateLimited,
@@ -75,6 +84,8 @@ DESCRIPTOR = SourceDescriptor(
 
 _BASE_URL = "https://arctic-shift.photon-reddit.com/api"
 _POSTS_SEARCH = f"{_BASE_URL}/posts/search"
+_COMMENTS_SEARCH = f"{_BASE_URL}/comments/search"
+_SUBREDDITS_SEARCH = f"{_BASE_URL}/subreddits/search"
 
 # ── TIME. One dead lane must not eat a research run. ─────────────────────────
 #
@@ -352,6 +363,17 @@ _FIELDS = (
     "subreddit",
 )
 
+#: The same rule for comments: every field read, and no `author`. `link_id` is
+#: the post a comment sits under.
+_COMMENT_FIELDS = (
+    "id",
+    "body",
+    "score",
+    "created_utc",
+    "subreddit",
+    "link_id",
+)
+
 #: The archive reports a timeout of its own keyword search either as HTTP 422 or as
 #: a 200 whose body carries an error string (a 429 is its documented rate limit,
 #: handled by status). Both are a TRANSPORT FAILURE, not an empty result set, and
@@ -450,8 +472,8 @@ def _raise_for_payload_error(payload: Any, url: str) -> None:
     raise _ArchiveReportedError("the archive reported an error instead of posts")
 
 
-def parse_posts(payload: Any, prepared: PreparedQuery, url: str) -> list[SourceItem]:
-    """PURE. Archive rows -> SourceItems, with no author to discard."""
+def _rows(payload: Any, url: str) -> list:
+    """PURE. The answer's `data` list, or the named failure it carries instead."""
     _raise_for_payload_error(payload, url)
 
     rows = payload.get("data")
@@ -463,6 +485,22 @@ def parse_posts(payload: Any, prepared: PreparedQuery, url: str) -> list[SourceI
     if not isinstance(rows, list):
         log.warning("Arctic Shift 'data' is %s, not a list: %s", type(rows).__name__, url)
         raise SourceSchemaDrift("the archive's answer had no list of posts in it")
+    return rows
+
+
+#: What the archive holds in place of words that were taken down.
+_TAKEN_DOWN = frozenset({"[removed]", "[deleted]"})
+
+
+def parse_posts(
+    payload: Any, prepared: PreparedQuery, url: str, *, recent: bool = False
+) -> list[SourceItem]:
+    """PURE. Archive rows -> SourceItems, with no author to discard.
+
+    `recent` (a keyword-free read) also names each post's thread, decodes
+    Reddit's `&amp;` entities and drops the placeholder a removed text leaves.
+    """
+    rows = _rows(payload, url)
 
     items: list[SourceItem] = []
     for row in rows:
@@ -470,6 +508,10 @@ def parse_posts(payload: Any, prepared: PreparedQuery, url: str) -> list[SourceI
             continue
         title = str(row.get("title") or "").strip()
         selftext = str(row.get("selftext") or "").strip()
+        if recent:
+            title, selftext = html.unescape(title), html.unescape(selftext)
+            if selftext in _TAKEN_DOWN:
+                selftext = ""
         if not (title or selftext):
             continue
 
@@ -506,9 +548,221 @@ def parse_posts(payload: Any, prepared: PreparedQuery, url: str) -> list[SourceI
                 why_relevant="Reddit thread (archived)",
                 snippet=(selftext or title)[:500],
                 metadata={},
+                # The fullname form a comment's `link_id` has, so a post and the
+                # comments under it share one value.
+                thread_id=f"t3_{post_id.removeprefix('t3_')}" if recent else None,
             )
         )
+    if recent and rows and not items:
+        log.warning("Arctic Shift returned %d posts, none usable: %s", len(rows), url)
+        raise SourceSchemaDrift("the archive's posts had none of the fields a citation needs")
     return items
+
+
+def parse_comments(payload: Any, prepared: PreparedQuery, url: str) -> list[SourceItem]:
+    """PURE. Archive comment rows -> SourceItems.
+
+    A comment has no title of its own, so it is named for its community, and its
+    relevance and snippet come from its body alone. One whose words were taken
+    down is left out. Rows of which not one has the fields a permalink needs are
+    a changed shape, not an empty community.
+    """
+    rows = _rows(payload, url)
+    items: list[SourceItem] = []
+    citable = 0
+
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        comment_id = str(row.get("id") or "").strip().removeprefix("t1_")
+        link_id = row.get("link_id")
+        # A string only: a number here would not be the base-36 id a url holds.
+        post_id = link_id.strip().removeprefix("t3_") if isinstance(link_id, str) else ""
+        subreddit = str(row.get("subreddit") or "").strip()
+        raw = row.get("body")
+        if not (comment_id and post_id and subreddit and isinstance(raw, str)):
+            continue
+        citable += 1
+        body = html.unescape(raw).strip()
+        if not body or body in _TAKEN_DOWN:
+            continue
+        published_at, confidence = _iso_from_epoch(row.get("created_utc"))
+
+        items.append(
+            SourceItem(
+                item_id="",  # assigned by the caller
+                source=DESCRIPTOR.id,
+                title=f"Comment in r/{subreddit}",
+                body=body,
+                url=f"https://www.reddit.com/r/{subreddit}/comments/{post_id}/comment/{comment_id}/",
+                author=None,
+                container=subreddit,
+                published_at=published_at,
+                date_confidence=confidence,
+                engagement={"score": int(row.get("score") or 0)},
+                relevance_hint=token_overlap_relevance(prepared, body),
+                why_relevant="Reddit comment (archived)",
+                snippet=body[:500],
+                thread_id=f"t3_{post_id}",
+                title_is_context=True,
+            )
+        )
+
+    if rows and not citable:
+        log.warning("Arctic Shift returned %d comments, none citable: %s", len(rows), url)
+        raise SourceSchemaDrift("the archive's comments had none of the fields a citation needs")
+    return items
+
+
+# ── THE KEYWORD-FREE READ: `options.recent`. ─────────────────────────────────
+
+_KINDS = ("posts", "comments")
+#: "The last year". The request's own window narrows it and never widens it.
+_RECENT_DAYS = 365
+#: A community name as Reddit writes it, without "r/".
+_COMMUNITY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]{1,20}")
+
+
+def _is_community_name(name: Any) -> bool:
+    """PURE. `u_…` is refused with the rest: it is a user's profile, and reading
+    it would put a username into every title and url."""
+    return (
+        isinstance(name, str)
+        and _COMMUNITY_NAME.fullmatch(name) is not None
+        and not name.lower().startswith("u_")
+    )
+
+
+def recent_read(options: dict) -> tuple[str, str] | None:
+    """PURE. The (subreddit, kind) of a keyword-free read, or None for a search.
+
+    `recent` and `kind` are refused when either is wrong or alone: a search that
+    ignored one of them would answer a different request and not say so.
+    """
+    if "recent" not in options and "kind" not in options:
+        return None
+    recent = options.get("recent", False)
+    if not isinstance(recent, bool):
+        raise SourceBadOption(f"Arctic Shift options.recent must be true or false, not {recent!r}.")
+    if not recent:
+        if "kind" in options:
+            raise SourceBadOption(
+                "Arctic Shift options.kind needs options.recent: true. The keyword search "
+                "reads posts only."
+            )
+        return None
+    kind = options.get("kind")
+    if kind not in _KINDS:
+        raise SourceBadOption(
+            f"Arctic Shift options.kind must be 'posts' or 'comments' with recent: true, "
+            f"not {kind!r}."
+        )
+    subreddits = options.get("subreddits")
+    if not (
+        isinstance(subreddits, list) and len(subreddits) == 1 and _is_community_name(subreddits[0])
+    ):
+        raise SourceBadOption(
+            "Arctic Shift recent: true reads one community per call: options.subreddits "
+            f"must be a list of exactly one subreddit name, not {subreddits!r}."
+        )
+    return subreddits[0], kind
+
+
+def build_recent_url(
+    *, subreddit: str, kind: str, date_from: str, date_to: str, limit: int
+) -> str:
+    """PURE. The newest `kind` of one community, with no keyword.
+
+    The window is the request's, cut to the year before `date_to`, and it takes
+    in the whole of `date_to`.
+    """
+    try:
+        first = datetime.date.fromisoformat(date_from)
+        last = datetime.date.fromisoformat(date_to)
+    except ValueError as error:
+        raise SourceBadOption(f"date_from and date_to must be ISO dates: {error}.") from error
+    if first > last:
+        # The archive would answer it with nothing, which reads as a quiet community.
+        raise SourceBadOption(f"date_from {date_from} is after date_to {date_to}.")
+    params = {
+        "subreddit": subreddit,
+        "limit": str(max(1, min(limit, _MAX_LIMIT))),
+        "sort": "desc",
+        "fields": ",".join(_FIELDS if kind == "posts" else _COMMENT_FIELDS),
+        "after": max(first, last - datetime.timedelta(days=_RECENT_DAYS)).isoformat(),
+        "before": (last + datetime.timedelta(days=1)).isoformat(),
+    }
+    endpoint = _POSTS_SEARCH if kind == "posts" else _COMMENTS_SEARCH
+    return f"{endpoint}?{urlencode(params)}"
+
+
+# ── WHICH PROPOSED COMMUNITIES ARE REAL: `POST /v1/communities`. ─────────────
+
+#: The most names one call checks, one archive request each.
+MAX_COMMUNITY_NAMES = 10
+_MIN_SUBSCRIBERS = 1_000
+_COMMUNITY_FIELDS = ("display_name", "subscribers", "over18")
+#: The whole check. Below the 45 s the app gives a sidecar call by default
+#: (`DEFAULT_TIMEOUT_MS` in apps/chat/lib/signals/sidecar.ts), so names it did
+#: not reach come back as unanswered instead of the whole call being cut off.
+_COMMUNITY_WALL_TIME_SECONDS = 40.0
+_COMMUNITY_PREFIX = re.compile(r"^/?r/", re.IGNORECASE)
+
+
+def build_community_url(name: str) -> str:
+    """PURE."""
+    params = {"subreddit": name, "fields": ",".join(_COMMUNITY_FIELDS), "limit": "5"}
+    return f"{_SUBREDDITS_SEARCH}?{urlencode(params)}"
+
+
+def _community(
+    status: str, reason: str | None, subreddit: str | None = None, subscribers: int | None = None
+) -> dict[str, Any]:
+    return {
+        "status": status,
+        "reason": reason,
+        "subreddit": subreddit,
+        "subscribers": subscribers,
+    }
+
+
+def judge_community(name: str, payload: dict) -> dict[str, Any]:
+    """PURE. What the archive's answer says about one proposed name.
+
+    Kept only when it is there, is marked not over 18 and has at least 1,000
+    subscribers. An answer that does not say one of those is `unanswered`: it
+    neither keeps the community nor claims it failed the rule.
+    """
+    rows = payload.get("data")
+    named = [
+        row
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict) and isinstance(row.get("display_name"), str)
+    ]
+    if not isinstance(rows, list) or (rows and not named):
+        return _community("unanswered", "the archive answered in a shape this adapter does not know")
+    row = next((row for row in named if row["display_name"].lower() == name.lower()), None)
+    if row is None:
+        return _community("dropped", "the archive knows no community of this name")
+
+    found = row["display_name"]
+    over18 = row.get("over18")
+    subscribers = row.get("subscribers")
+    counted = subscribers if isinstance(subscribers, int) else None
+    if over18 is True:
+        return _community("dropped", "it is marked over 18", found, counted)
+    if counted is not None and counted < _MIN_SUBSCRIBERS:
+        return _community(
+            "dropped", f"it has fewer than {_MIN_SUBSCRIBERS:,} subscribers", found, counted
+        )
+    if over18 is not False or counted is None:
+        return _community(
+            "unanswered",
+            "the archive did not say whether it is over 18 or how many subscribe",
+            found,
+            counted,
+        )
+    return _community("kept", None, found, counted)
 
 
 class _LaneOutOfTime(Exception):
@@ -670,6 +924,12 @@ class ArcticShiftSource:
         limiter: RateLimiter = ARCTIC_SHIFT_LIMITER,
         cooldown: _Cooldown = ARCTIC_SHIFT_COOLDOWN,
     ) -> list[SourceItem]:
+        recent = recent_read(query.options)
+        if recent is not None:
+            return self._read_recent(
+                query, *recent, clock=clock, limiter=limiter, cooldown=cooldown
+            )
+
         subreddits = query.options.get("subreddits") or []
         if not subreddits:
             # REFUSAL, not a silent unscoped search. The keyword parameters are
@@ -828,6 +1088,129 @@ class ArcticShiftSource:
         for index, item in enumerate(collected, start=1):
             item.item_id = f"A{index}"
         return collected[: query.limit]
+
+    def _read_recent(
+        self,
+        query: SourceQuery,
+        subreddit: str,
+        kind: str,
+        *,
+        clock: Callable[[], float],
+        limiter: RateLimiter,
+        cooldown: _Cooldown,
+    ) -> list[SourceItem]:
+        """One request: the newest `kind` of one community. No keyword, never
+        repeated, under the same limiter and pause as a search."""
+        url = build_recent_url(
+            subreddit=subreddit,
+            kind=kind,
+            date_from=query.date_from,
+            date_to=query.date_to,
+            limit=query.limit,
+        )
+        left = cooldown.remaining(clock())
+        if left > 0:
+            raise _paused(cooldown.reason, left)
+
+        prepared = PreparedQuery(query.query)
+        try:
+            payload = _get_payload(
+                url, deadline=clock() + _LANE_WALL_TIME_SECONDS, clock=clock, limiter=limiter
+            )
+            found = (
+                parse_posts(payload, prepared, url, recent=True)
+                if kind == "posts"
+                else parse_comments(payload, prepared, url)
+            )
+        except _LaneOutOfTime:
+            raise _recent_failure(
+                subreddit,
+                kind,
+                SourceRateLimited(
+                    f"this lane's {_LANE_WALL_TIME_SECONDS:.0f} s limit ran out before the "
+                    "archive could be asked"
+                ),
+            ) from None
+        except SourceError as error:
+            _pause_if_asked(error, cooldown, clock())
+            raise _recent_failure(subreddit, kind, error) from error
+
+        for index, item in enumerate(found, start=1):
+            item.item_id = f"A{index}"
+        return found[: query.limit]
+
+    def check_communities(
+        self,
+        names: list[str],
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        limiter: RateLimiter = ARCTIC_SHIFT_LIMITER,
+        cooldown: _Cooldown = ARCTIC_SHIFT_COOLDOWN,
+    ) -> list[dict[str, Any]]:
+        """One answer per proposed name, in order: kept, dropped or unanswered.
+
+        Never raises for a name: a name the archive did not answer about says so
+        itself. One request a name, never repeated. A 429, a timeout or a 403
+        ends the asking, and the names after it are reported as not asked.
+        """
+        deadline = clock() + _COMMUNITY_WALL_TIME_SECONDS
+        stopped: str | None = None
+        judged: dict[str, dict[str, Any]] = {}
+        answers: list[dict[str, Any]] = []
+
+        for name in names:
+            bare = _COMMUNITY_PREFIX.sub("", name.strip())
+            key = bare.lower()
+            if key not in judged:
+                left = cooldown.remaining(clock())
+                if not _is_community_name(bare):
+                    judged[key] = _community("dropped", "it is not a subreddit name")
+                elif stopped is not None:
+                    judged[key] = _community("unanswered", stopped)
+                elif left > 0:
+                    stopped = (
+                        f"not asked: the archive {_PROBLEM_WORDS[cooldown.reason]} a moment "
+                        f"ago and is left alone for another {left:.0f} s"
+                    )
+                    judged[key] = _community("unanswered", stopped)
+                else:
+                    url = build_community_url(bare)
+                    try:
+                        payload = _get_payload(url, deadline=deadline, clock=clock, limiter=limiter)
+                    except _LaneOutOfTime:
+                        stopped = "not asked: the time for this check ran out"
+                        judged[key] = _community("unanswered", stopped)
+                    except SourceError as error:
+                        _pause_if_asked(error, cooldown, clock())
+                        if isinstance(error, SourceBlocked | SourceRateLimited | _UpstreamTimeout):
+                            stopped = f"not asked, after this: {error.detail}"
+                        judged[key] = _community(
+                            "unanswered",
+                            "the archive reported an error instead of an answer"
+                            if isinstance(error, _ArchiveReportedError)
+                            else error.detail,
+                        )
+                    else:
+                        judged[key] = judge_community(bare, payload)
+            answers.append({"name": name, **judged[key]})
+        return answers
+
+
+def _pause_if_asked(error: SourceError, cooldown: _Cooldown, now: float) -> None:
+    """Start the lane's pause after a 429 or a timeout, for the reads that send
+    one request (the search loop does the same inline)."""
+    if isinstance(error, SourceRateLimited):
+        cooldown.start(now, error.retry_after, _RATE_LIMITED)
+    elif isinstance(error, _UpstreamTimeout):
+        cooldown.start(now, _TIMEOUT_COOLDOWN_SECONDS, _TIMED_OUT)
+
+
+def _recent_failure(subreddit: str, kind: str, error: SourceError) -> SourceError:
+    """PURE. The same class of failure, said for a read that sent no words."""
+    return type(error)(
+        f"Arctic Shift did not return the newest {kind} of r/{subreddit}: {error.detail}. "
+        "They were not read, which is not a finding that there are none."
+    )
 
 
 _PROBLEM_WORDS = {

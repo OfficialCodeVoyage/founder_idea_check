@@ -7,8 +7,9 @@
 # MODIFICATIONS: trimmed from 1,046 lines to the five types the pipeline touches
 # (SubQuery, QueryPlan, SourceItem, Candidate, Cluster) and the helpers around
 # them. The field names are upstream's, kept identical so the vendored modules run
-# against them unchanged. `to_demand_signal` emits this app's own wire shape and
-# never the author. The docstring below says why.
+# against them unchanged; `SourceItem.thread_id` and `title_is_context` are added
+# here. `to_demand_signal` emits this app's own wire shape and never the author.
+# The docstring below says why.
 #
 #   gh api "repos/mvanhorn/last30days-skill/commits?path=skills/last30days/scripts/lib/schema.py&since=2026-08-18" --jq '.[].commit.message'
 # ─────────────────────────────────────────────────────────────────────────────
@@ -87,6 +88,14 @@ class SourceItem:
     why_relevant: str = ""
     snippet: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    #: The conversation this item belongs to (Reddit `link_id`, HN `story_id`).
+    #: Set only by a read whose request asked for something that needs it, so
+    #: that every other request answers exactly as before.
+    thread_id: str | None = None
+    #: True for a comment: its title names the thread or the community and is not
+    #: the author's words, so near-duplicate detection compares the body alone
+    #: (`main.py::_dedupe`).
+    title_is_context: bool = False
     # Filled in by the scoring pass, after construction.
     local_relevance: float | None = None
     freshness: int | None = None
@@ -181,7 +190,7 @@ def to_demand_signal(candidate: Candidate) -> dict[str, Any]:
     future adapter cannot reintroduce one by accident — but a dict serialiser
     could, so the omission is explicit rather than incidental.
     """
-    return {
+    signal: dict[str, Any] = {
         "id": candidate.candidate_id,
         "title": candidate.title,
         "url": candidate.url,
@@ -192,6 +201,12 @@ def to_demand_signal(candidate: Candidate) -> dict[str, Any]:
         "engagement": float(candidate.engagement or 0.0),
         "relevance": round(candidate.local_relevance, 4),
     }
+    # Absent, not null, when the read did not name a thread: `thread_id` is
+    # optional on both sides (`DemandSignal.threadId` in the app).
+    thread_id = next((item.thread_id for item in candidate.source_items if item.thread_id), None)
+    if thread_id:
+        signal["thread_id"] = thread_id
+    return signal
 
 
 def _best_published_at(candidate: Candidate) -> str | None:

@@ -35,6 +35,13 @@ export type DemandSignal = {
   engagement: number;
   /** 0-1 lexical relevance to the query, computed by the sidecar. */
   relevance: number;
+  /**
+   * The conversation the item belongs to (Reddit `link_id`, HN `story_id`), so
+   * two comments under one post count as one thread. The sidecar sends it only
+   * for the reads that ask for comments or name their threads
+   * (`apps/research/README.md`, "`options`"); a comment's url does not say.
+   */
+  threadId?: string;
 };
 
 export type SignalQuery = {

@@ -34,6 +34,7 @@ const SidecarSignalSchema = z.object({
   published_at: z.string().nullable(),
   engagement: z.number(),
   relevance: z.number(),
+  thread_id: z.string().optional(),
 });
 
 const SidecarOkSchema = z.object({
@@ -152,6 +153,7 @@ export function parseSignalResponse(
       publishedAt: s.published_at,
       engagement: s.engagement,
       relevance: s.relevance,
+      ...(s.thread_id ? { threadId: s.thread_id } : {}),
     })),
   };
 }

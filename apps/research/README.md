@@ -245,10 +245,39 @@ researcher asks for more.
 ### `options`, and why the Arctic Shift lane used to refuse everything
 
 `SignalRequest.options` is a free-form dict passed straight to
-`SourceQuery.options`. Only `arctic-shift` reads it, and only
-`options["subreddits"]`.
+`SourceQuery.options`. Two adapters read it:
 
-That adapter **refuses** a query with no subreddits, on purpose: Arctic Shift's
+| source | options | what is read | `thread_id` |
+|---|---|---|---|
+| `hackernews` | none | stories whose title matches, as above | no |
+| `hackernews` | `{"tags": "story"}` | the same search and the same rules | the story's own id |
+| `hackernews` | `{"tags": "comment"}` | comments whose **text** matches; no title-word test, no points floor | `story_id` |
+| `arctic-shift` | `{"subreddits": [...]}` | the keyword search of post titles | no |
+| `arctic-shift` | `{"subreddits": [one], "kind": "posts", "recent": true}` | the newest posts of one community, no keyword | `t3_` + the post's id |
+| `arctic-shift` | the same with `"kind": "comments"` | its newest comments | the comment's `link_id` (`t3_…`) |
+
+A wrong value is **refused**, never ignored: `ok: false`, kind `schema-drift`, naming
+the option, and nothing is asked upstream (`tags` other than the two; `recent` that is
+not a boolean; `kind` without `recent: true`, or the reverse; anything but exactly one
+subreddit name in a keyword-free read; dates it cannot bound a window with).
+
+`thread_id` is what tells two comments of one conversation from two conversations: an
+HN comment's link does not name its story. It reaches the app as
+`DemandSignal.threadId` and is absent, not null, everywhere else.
+
+**Comments** (both sources) carry the words of the comment alone in `snippet`. The
+`title` is the story's on Hacker News and "Comment in r/name" on Reddit, so it is not
+the author's words, and near-duplicates are compared on the text alone
+(`app/main.py::_dedupe`). Hacker News still keeps at most three items per author in a
+call, so 25 hits can return fewer.
+
+**The keyword-free read** (`recent: true`) asks once for at most `limit` (up to 100)
+items, newest first, within the request's `date_from`/`date_to` cut to the 365 days
+before `date_to`. It runs under the lane's limiter and pause, is never repeated, and a
+failure names the community: an empty list from it means the archive answered and there
+was nothing.
+
+The keyword search **refuses** a query with no subreddits, on purpose: Arctic Shift's
 keyword parameters are documented as working only alongside `subreddit` or
 `author`, so there is no global keyword search and an unscoped answer would read
 as "we searched and found little" when no search happened. The app never sent
@@ -263,13 +292,40 @@ written refusal naming the parameter it needs. That is the intended outcome: it
 tells the founder that naming their buyer is what unlocks the Reddit lane.
 `tests/test_api.py` pins both halves of the `options` contract from this side.
 
+## `POST /v1/communities`: which proposed subreddits are real
+
+For a caller that proposed subreddit names (a model, for market idea finding) and must
+check them before reading them. The app does not call it yet. It sits behind
+`require_caller` and the `arctic-shift` gate.
+
+```
+<- {"names": ["hotels", "r/nightaudit"]}              1 to 10 names
+-> {"ok": true, "source_id": "arctic-shift", "communities": [
+     {"name": "hotels", "status": "kept", "reason": null,
+      "subreddit": "hotels", "subscribers": 34771},
+     {"name": "r/nightaudit", "status": "dropped", "reason": "it has fewer than 1,000 subscribers",
+      "subreddit": "nightaudit", "subscribers": 120}]}
+-> {"ok": false, "source_id": "arctic-shift", "kind": "disabled", "detail": "..."}
+```
+
+(The counts are illustrations.) One answer per name, in order, under the name as sent.
+**Kept** only if the archive knows the community, marks it not `over18` and counts at
+least 1,000 subscribers. **Dropped** says which rule failed, or that the name is not a
+subreddit name (a `u_…` profile included). **Unanswered** means nothing is known: the
+archive failed, did not say, or was not asked because of a 429, a timeout, a 403 or the
+forty-second limit of one call. An unanswered name is neither real nor false.
+
+The archive says it updates subreddit data infrequently. This endpoint and the comment
+search were written from its API README and are **not verified live**: it answered
+HTTP 500 to every request on 2026-12-21.
+
 ## Configuration
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `RESEARCH_HOSTED` | `true` | Fail-closed. Unset means hosted, which bars any source that is barred in hosted mode (none is today). |
 | `RESEARCH_ENABLED_SOURCES` | `hackernews,web-keyless` | Comma-separated ids. Unknown ids are reported at `/v1/health`, not ignored. **Read by the app too** — `parseOperatorEnabledSources` in `apps/chat/lib/signals/providers.ts` parses it the same way, because the app also declines to ask for a source the operator did not enable. |
-| `RESEARCH_SIDECAR_TOKEN` | — | Shared secret for `/v1/signals` and `/v1/simulate` (sent by the app as `Authorization: Bearer …`; `/v1/health` stays open and reports only the mode). **Set, it is required from every caller.** Unset, the sidecar serves loopback callers only, and only requests whose `Host` is `localhost`, `127.0.0.1` or `[::1]` (the DNS-rebinding guard: a hostile web page cannot change the Host its browser sends), and logs one warning at startup — zero setup when the app and the sidecar run on the same machine, no protection from other local processes. **Read by the app too** (`apps/chat/lib/env-schema.ts`): set the same value on both sides whenever the app reaches the sidecar over a network, which includes any Vercel deployment. |
+| `RESEARCH_SIDECAR_TOKEN` | — | Shared secret for `/v1/signals`, `/v1/communities` and `/v1/simulate` (sent by the app as `Authorization: Bearer …`; `/v1/health` stays open and reports only the mode). **Set, it is required from every caller.** Unset, the sidecar serves loopback callers only, and only requests whose `Host` is `localhost`, `127.0.0.1` or `[::1]` (the DNS-rebinding guard: a hostile web page cannot change the Host its browser sends), and logs one warning at startup — zero setup when the app and the sidecar run on the same machine, no protection from other local processes. **Read by the app too** (`apps/chat/lib/env-schema.ts`): set the same value on both sides whenever the app reaches the sidecar over a network, which includes any Vercel deployment. |
 | `RESEARCH_SIDECAR_ALLOW_UNAUTHENTICATED` | `false` | With no token, serve any caller instead of loopback only. Only for the containerised dev sidecar in `docker-compose.yml`, which sees the host's calls arrive from the Docker bridge and is protected by its 127.0.0.1 port binding instead. Never in a deployed environment. |
 | `GITHUB_TOKEN` | — | Required by the `github` source. |
 | `RESEARCH_SEARXNG_URL` | — | **Set it for usable web search.** First rung of the keyless ladder, and on a residential connection the only rung that answers: DuckDuckGo serves the sidecar a challenge page, so with this unset `web-keyless` reports `blocked` and Hacker News becomes the only working source, which is a poor room for a consumer idea. SearXNG is AGPL-3.0, so the default compose stack does not run it: start the opt-in overlay with `docker compose -f docker-compose.yml -f docker-compose.searxng.yml up -d searxng` and set this to `http://127.0.0.1:8888`, or point it at an instance you already run. Stays a URL because the sidecar runs on the host in dev, where a compose service name would not resolve. |

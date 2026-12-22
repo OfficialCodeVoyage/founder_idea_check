@@ -27,6 +27,12 @@ import {
   streamFollowupSuggestions,
 } from "@/lib/ai/followup-suggestions";
 import { systemPrompt } from "@/lib/ai/prompts";
+import {
+  finishedReplyRefused,
+  insertRefusalNotice,
+  isDeclined,
+  refusedFinishMetadata,
+} from "@/lib/ai/refused-reply";
 import { CHAT_REQUEST_BUDGET_MS } from "@/lib/ai/request-budget";
 import { getStreamErrorMessage, isAbortError } from "@/lib/ai/stream-errors";
 import { calculateMessagesTokens } from "@/lib/ai/token-utils";
@@ -52,7 +58,7 @@ import { auth } from "@/lib/auth";
 import { config } from "@/lib/config";
 import { createAnonymousSession } from "@/lib/create-anonymous-session";
 import { CostAccumulator } from "@/lib/credits/cost-accumulator";
-import { canSpend, deductCredits } from "@/lib/db/credits";
+import { deductCredits } from "@/lib/db/credits";
 import { getMcpConnectorsByUserId } from "@/lib/db/mcp-queries";
 import {
   getChatById,
@@ -70,6 +76,7 @@ import type { McpConnector } from "@/lib/db/schema";
 import { env } from "@/lib/env";
 import { MAX_INPUT_TOKENS } from "@/lib/limits/tokens";
 import { createModuleLogger } from "@/lib/logger";
+import { chatMessageToDbMessage } from "@/lib/message-conversion";
 import { runPostTurnPersonaPass } from "@/lib/personas/post-turn";
 import {
   buildPhaseSystemBlock,
@@ -235,7 +242,12 @@ async function handleChatValidation({
   projectId?: string;
   /** The turn's accumulator; a new chat's title call is recorded on it. */
   costAccumulator: CostAccumulator;
-}): Promise<{ error: Response | null; isNewChat: boolean }> {
+}): Promise<{
+  error: Response | null;
+  isNewChat: boolean;
+  /** The message's criterion target as saved on its row; see below. */
+  storedTarget: string | null;
+}> {
   const log = createModuleLogger("api:chat:validation");
 
   const chat = await getChatById({ id: chatId });
@@ -254,6 +266,7 @@ async function handleChatValidation({
       return {
         error: new Response("Unauthorized", { status: 401 }),
         isNewChat,
+        storedTarget: null,
       };
     }
   } else {
@@ -284,29 +297,20 @@ async function handleChatValidation({
         return {
           error: new Response("Unauthorized", { status: 401 }),
           isNewChat,
+          storedTarget: null,
         };
       }
     }
 
-    // CREDITS BEFORE THE TITLE. The title is a charged model call
-    // (`app/(chat)/actions.ts::generateTitleFromUserMessage`), and the turn's
-    // own credit check in `handleUserValidationAndCredits` runs only after
-    // this function returns — so a founder at zero credits was billed for a
-    // title on the way to the 402. Checked after the ownership checks above,
-    // so an unauthorised request still gets its 401, not a balance answer.
+    // NO BALANCE CHECK. The app runs on the operator's own keys and sells
+    // nothing, so `UserCredit.credits` measures spend and never refuses a
+    // turn; it may go below zero.
     //
-    // The title is recorded on the TURN's accumulator, not charged here: on
-    // its own it was rounded up to 1¢ for a fraction of a cent, and with
-    // exactly 1¢ left that charge made the turn's own check refuse the turn
-    // the check below had just admitted. It is now rounded once with the turn
-    // and deducted with it: by `chargeTurnOnce` once the turn's stream exists,
-    // or by `POST`'s `finally` when the request ends before that. This is the
-    // turn's only balance check (`handleUserValidationAndCredits`).
-    const creditError = await checkUserCanSpend(userId);
-    if (creditError) {
-      return { error: creditError, isNewChat };
-    }
-
+    // The title is a model call (`app/(chat)/actions.ts::generateTitleFromUserMessage`)
+    // recorded on the TURN's accumulator, not deducted here: on its own it was
+    // rounded up to 1¢ for a fraction of a cent. It is rounded once with the
+    // turn and deducted with it: by `chargeTurnOnce` once the turn's stream
+    // exists, or by `POST`'s `finally` when the request ends before that.
     isNewChat = true;
     const title = await generateTitleFromUserMessage({
       message: userMessage,
@@ -328,7 +332,11 @@ async function handleChatValidation({
       },
       "Unauthorized - message chatId mismatch"
     );
-    return { error: new Response("Unauthorized", { status: 401 }), isNewChat };
+    return {
+      error: new Response("Unauthorized", { status: 401 }),
+      isNewChat,
+      storedTarget: null,
+    };
   }
 
   await saveMessageIfNotExists({
@@ -337,7 +345,19 @@ async function handleChatValidation({
     message: userMessage,
   });
 
-  return { error: null, isNewChat };
+  // THE TARGET THE PROMPT USES IS THE ONE ON THE ROW. `saveMessageIfNotExists`
+  // keeps the first write, so when the message already existed (saved by the
+  // prepare route, or by an earlier attempt of a retry or regenerate) the
+  // request's copy of the target may not be what is stored — and the
+  // "Answering:" label the founder sees is read from the row. So the prompt
+  // takes the row's value when there was a row, and otherwise the value this
+  // request just wrote, which is what `chatMessageToDbMessage` stores (a
+  // malformed target becomes NULL there). One read, already made above.
+  const storedTarget = existentMessage
+    ? existentMessage.targetCriterionId
+    : chatMessageToDbMessage(userMessage, chatId).targetCriterionId;
+
+  return { error: null, isNewChat, storedTarget };
 }
 
 function resolveSelectedModelId({
@@ -362,15 +382,7 @@ function resolveSelectedModelId({
   return getPrimarySelectedModelId(selectedModel);
 }
 
-async function checkUserCanSpend(userId: string): Promise<Response | null> {
-  const userCanSpend = await canSpend(userId);
-  if (!userCanSpend) {
-    return new Response("Insufficient credits", { status: 402 });
-  }
-  return null;
-}
-
-async function handleUserValidationAndCredits({
+async function handleUserValidation({
   chatId,
   userId,
   userMessage,
@@ -382,7 +394,9 @@ async function handleUserValidationAndCredits({
   userMessage: ChatMessage;
   projectId?: string;
   costAccumulator: CostAccumulator;
-}): Promise<{ error: Response } | { isNewChat: boolean }> {
+}): Promise<
+  { error: Response } | { isNewChat: boolean; storedTarget: string | null }
+> {
   const validationResult = await handleChatValidation({
     chatId,
     userId,
@@ -394,17 +408,10 @@ async function handleUserValidationAndCredits({
     return { error: validationResult.error };
   }
 
-  // A new chat's balance was already checked in this request, before its
-  // title (`handleChatValidation`). Checking again could only refuse a turn
-  // that check admitted, after the chat and the founder's message were saved.
-  if (!validationResult.isNewChat) {
-    const creditError = await checkUserCanSpend(userId);
-    if (creditError) {
-      return { error: creditError };
-    }
-  }
-
-  return { isNewChat: validationResult.isNewChat };
+  return {
+    isNewChat: validationResult.isNewChat,
+    storedTarget: validationResult.storedTarget,
+  };
 }
 
 /** The plain text of a message, for ranking the fact block against this turn. */
@@ -420,11 +427,18 @@ async function getSystemPrompt({
   isAnonymous,
   chatId,
   userMessage,
+  storedTarget,
   costAccumulator,
 }: {
   isAnonymous: boolean;
   chatId: string;
   userMessage: ChatMessage;
+  /**
+   * The criterion target as saved on `userMessage`'s row, from
+   * `handleChatValidation`, never the request's copy: the prompt and the
+   * "Answering:" label read the same value.
+   */
+  storedTarget: string | null;
   costAccumulator: CostAccumulator;
 }): Promise<string> {
   let system = systemPrompt();
@@ -454,6 +468,7 @@ async function getSystemPrompt({
       const phaseBlock = await buildPhaseSystemBlock({
         projectId: currentChat.projectId,
         latestUserMessage: messageText(userMessage),
+        targetCriterionId: storedTarget,
         costAccumulator,
       });
       system = `${system}\n\n${phaseBlock}`;
@@ -524,6 +539,7 @@ async function createChatStream({
   requestDeadlineAt,
   isAnonymous,
   isNewChat,
+  storedTarget,
   timeoutId,
   mcpConnectors,
   streamId,
@@ -544,6 +560,7 @@ async function createChatStream({
   requestDeadlineAt: number;
   isAnonymous: boolean;
   isNewChat: boolean;
+  storedTarget: string | null;
   timeoutId: NodeJS.Timeout;
   mcpConnectors: McpConnector[];
   streamId: string;
@@ -566,6 +583,12 @@ async function createChatStream({
   // model on ai@6.0.219: an AbortError out of `execute`, then `Error(<the text>)`),
   // and that echo is part of the same stop.
   let stopEchoMessage: string | null = null;
+  // The model call's own last finish reason said it declined, read in
+  // `execute` to skip the follow-ups. Set from the step callback inside the
+  // model stream, so it is settled before `result.response` is, and nothing
+  // waits on the UI stream for it. The stored marker and the post-turn skip
+  // read the finished reply itself (`finishedReplyRefused`), not this flag.
+  let turnRefused = false;
 
   // WHEN THE TURN'S SPENDING IS ALL RECORDED. The model's "main-chat" usage is
   // recorded step by step by a transform inside `streamText`
@@ -587,6 +610,7 @@ async function createChatStream({
     isAnonymous,
     chatId,
     userMessage,
+    storedTarget,
     costAccumulator,
   });
 
@@ -621,6 +645,9 @@ async function createChatStream({
             log.error(errorLogFields(error), "streamText error");
           },
           onChunk,
+          onStepFinishReason: (finishReason) => {
+            turnRefused = isDeclined(finishReason);
+          },
           onContextTrimmed: (omittedMessages) => {
             // Never silent: this is the one place the assistant is knowingly
             // shown less than the whole conversation, and the phase gate judges
@@ -645,34 +672,49 @@ async function createChatStream({
         };
 
         dataStream.merge(
-          result.toUIMessageStream({
-            sendReasoning: true,
-            messageMetadata: ({ part }) => {
-              // send custom information to the client on start:
-              if (part.type === "start") {
-                return initialMetadata;
-              }
+          result
+            .toUIMessageStream({
+              sendReasoning: true,
+              messageMetadata: ({ part }) => {
+                // send custom information to the client on start:
+                if (part.type === "start") {
+                  return initialMetadata;
+                }
 
-              // when the message is finished, send additional information.
-              // The usage here is for the client only: the turn's
-              // "main-chat" cost is recorded step by step inside
-              // `createCoreChatAgent` (`createMainChatUsageMeter`), because
-              // an aborted turn, or one a provider error ends in a later
-              // step, never reaches this part.
-              if (part.type === "finish") {
-                return {
-                  ...initialMetadata,
-                  usage: part.totalUsage,
-                  activeStreamId: null,
-                };
-              }
-            },
-          })
+                // when the message is finished, send additional information.
+                // The usage here is for the client only: the turn's
+                // "main-chat" cost is recorded step by step inside
+                // `createCoreChatAgent` (`createMainChatUsageMeter`), because
+                // an aborted turn, or one a provider error ends in a later
+                // step, never reaches this part.
+                if (part.type === "finish") {
+                  return {
+                    ...initialMetadata,
+                    usage: part.totalUsage,
+                    activeStreamId: null,
+                    // A DECLINED REPLY IS SAID, NOT SAVED BLANK, and this is
+                    // the one place it is recognised: the mark rides on the
+                    // finish chunk, the notice is written right before it, and
+                    // the stored marker is read from the finished reply
+                    // (`lib/ai/refused-reply.ts`). No model reads the turn
+                    // again (`withoutRefusedTurns`).
+                    ...refusedFinishMetadata(part.finishReason),
+                  };
+                }
+              },
+            })
+            .pipeThrough(insertRefusalNotice(generateUUID()))
         );
         await result.consumeStream();
 
         const response = await result.response;
         const responseMessages = response.messages;
+        if (turnRefused) {
+          log.warn(
+            { chatId, messageId, selectedModelId },
+            "the model declined to answer: the reply carries the refusal notice and the gate is skipped"
+          );
+        }
 
         // Generate and stream follow-up suggestions, except after an aborted
         // turn (`shouldSuggestFollowups`).
@@ -680,6 +722,7 @@ async function createChatStream({
           shouldSuggestFollowups({
             enabled: config.ai.tools.followupSuggestions.enabled,
             turnAborted: abortController.signal.aborted,
+            turnRefused,
           })
         ) {
           const followupSuggestionsResult = generateFollowupSuggestions([
@@ -704,8 +747,12 @@ async function createChatStream({
     },
     generateId: () => messageId,
     onFinish: async ({ isAborted, messages }) => {
+      // From the finished reply itself, so the stored marker and the notice
+      // saved with it come from the same chunks (`finishedReplyRefused`).
+      const refused = finishedReplyRefused(messages);
       await finalizeMessageAndCredits({
         messages,
+        refused,
         stopCause: turnStopCause(abortController, requestDeadlineAt),
         userId,
         isAnonymous,
@@ -724,8 +771,13 @@ async function createChatStream({
       //  - isAnonymous: no project, so no phase and no fact store.
       //  - isPrimaryParallel === false: parallel responses fire onFinish more
       //    than once per user message; only the primary may write facts.
+      //  - refused: the model declined, so there is no interviewer reply
+      //    to judge. The founder message it declined is left out of every
+      //    later model read too, the extractor's included
+      //    (`withoutRefusedTurns`); the founder rephrases, and the rephrased
+      //    message is what the next pass learns from.
       // Runs inside `after()` so it never delays the flushed response.
-      if (isAborted || isAnonymous || isPrimaryParallel === false) {
+      if (isAborted || isAnonymous || isPrimaryParallel === false || refused) {
         return;
       }
       const finishedChat = await getChatById({ id: chatId });
@@ -767,10 +819,9 @@ async function createChatStream({
       // the gate judge, the embedding backfill, a persona regeneration — go
       // into a second accumulator and a second deduction, made in `finally` so
       // a pass that throws past its own guards is still charged for what it
-      // spent. No second canSpend: the turn already passed it, and these
-      // passes are what keeps the founder's phase state true. Being rounded
-      // up to a whole cent on its own, this deduction costs the founder less
-      // than 1¢ more per project turn than one rounding with the turn would;
+      // spent. Being rounded up to a whole cent on its own, this deduction
+      // records less than 1¢ more per project turn than one rounding with the
+      // turn would;
       // folding it into the turn is not possible, because the turn's charge
       // does not wait for these passes to end.
       after(async () => {
@@ -906,6 +957,7 @@ async function executeChatRequest({
   userId,
   isAnonymous,
   isNewChat,
+  storedTarget,
   abortController,
   requestDeadlineAt,
   timeoutId,
@@ -924,6 +976,8 @@ async function executeChatRequest({
   userId: string | null;
   isAnonymous: boolean;
   isNewChat: boolean;
+  /** The criterion target as saved on the user message's row (`handleChatValidation`). */
+  storedTarget: string | null;
   abortController: AbortController;
   /** Epoch ms at which `abortController` is aborted by the route's timer. */
   requestDeadlineAt: number;
@@ -996,6 +1050,7 @@ async function executeChatRequest({
     requestDeadlineAt,
     isAnonymous,
     isNewChat,
+    storedTarget,
     timeoutId,
     mcpConnectors,
     streamId,
@@ -1605,6 +1660,7 @@ async function chargeTurnOnce({
 
 async function finalizeMessageAndCredits({
   messages,
+  refused,
   stopCause,
   userId,
   isAnonymous,
@@ -1617,6 +1673,8 @@ async function finalizeMessageAndCredits({
   isPrimaryParallel,
 }: {
   messages: ChatMessage[];
+  /** The finished reply carries the refusal mark (`finishedReplyRefused`). */
+  refused: boolean;
   /** Why the turn ended early, or null when it ran to its end or failed. */
   stopCause: TurnStopCause | null;
   userId: string | null;
@@ -1654,6 +1712,7 @@ async function finalizeMessageAndCredits({
   try {
     await persistFinishedAssistantMessage({
       messages,
+      refused,
       stopCause,
       userId,
       isAnonymous,
@@ -1688,6 +1747,7 @@ async function finalizeMessageAndCredits({
  */
 async function persistFinishedAssistantMessage({
   messages,
+  refused,
   stopCause,
   userId,
   isAnonymous,
@@ -1698,6 +1758,7 @@ async function persistFinishedAssistantMessage({
   isPrimaryParallel,
 }: {
   messages: ChatMessage[];
+  refused: boolean;
   stopCause: TurnStopCause | null;
   userId: string | null;
   isAnonymous: boolean;
@@ -1729,6 +1790,11 @@ async function persistFinishedAssistantMessage({
     await updateMessage({
       id: assistantMessage.id,
       chatId,
+      // The END-OF-TURN SAVE is where the refusal marker is written: the row
+      // was inserted empty when the turn began. From the finished reply this
+      // request's own stream built (`finishedReplyRefused`), never from a
+      // message a client sent.
+      refused,
       message: {
         ...assistantMessage,
         metadata: {
@@ -1918,9 +1984,11 @@ async function prepareChatPersistenceAndCredits({
   userId: string | null;
   userMessage: ChatMessage;
   costAccumulator: CostAccumulator;
-}): Promise<{ error: Response } | { isNewChat: boolean }> {
+}): Promise<
+  { error: Response } | { isNewChat: boolean; storedTarget: string | null }
+> {
   if (userId) {
-    return await handleUserValidationAndCredits({
+    return await handleUserValidation({
       chatId,
       userId,
       userMessage,
@@ -1929,7 +1997,8 @@ async function prepareChatPersistenceAndCredits({
     });
   }
 
-  return { isNewChat: false };
+  // Anonymous chats have no project, so a criterion target never reaches a prompt.
+  return { isNewChat: false, storedTarget: null };
 }
 
 async function consumeAnonymousCreditBeforeStream(
@@ -2088,6 +2157,7 @@ export async function POST(request: NextRequest) {
       userId,
       isAnonymous,
       isNewChat: persistenceResult.isNewChat,
+      storedTarget: persistenceResult.storedTarget,
       abortController,
       requestDeadlineAt,
       timeoutId,

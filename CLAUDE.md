@@ -2,7 +2,7 @@
 
 ## Claude Code
 
-Founder Idea Check helps a founder test an idea before building it: an eight-phase conversation whose gates refuse
+IdeaGate helps a founder test an idea before building it: an eight-phase conversation whose gates refuse
 to advance without evidence, a research sidecar that collects public demand signals, and an export that hands the
 validated project to a coding agent. It is a fork of ChatJS (Apache-2.0, see `NOTICE`). It runs locally today;
 `apps/chat/vercel.json` targets Vercel, and nothing is deployed.
@@ -21,13 +21,16 @@ validated project to a coding agent. It is a fork of ChatJS (Apache-2.0, see `NO
 
 ### Tech stack
 - Bun 1.3 + turbo 2.9.5 monorepo. `apps/chat`: Next.js 16.3, React 19.2, AI SDK 6, Drizzle 0.45 on Postgres 17 with
-  pgvector, better-auth 1.6, tRPC 11, Tailwind 4, Biome through ultracite 7.4.3, vitest 4. `apps/research`: Python
+  pgvector, better-auth 1.7, tRPC 11, Tailwind 4, Biome through ultracite 7.4.3, vitest 4. `apps/research`: Python
   3.11 FastAPI sidecar. `packages/thread`, `packages/cli`, `packages/registry`: inherited ChatJS packages.
-- Models come from OpenAI through `apps/chat/chat.config.ts` (`gpt-5.6-terra` for chat and the gate judge,
-  `gpt-5.6-luna` for titles, extraction and research).
-- Pins with a reason: Python `<3.12` and `mcp<2` (OASIS, `apps/research/pyproject.toml`); `ultracite@7.4.3`
-  (an unpinned `bunx ultracite` pulls a newer major); the `@better-auth/core` override in the root `package.json`
-  (its recorded reason is out of date; change it only as a dependency task).
+- Text models come from Anthropic through `apps/chat/chat.config.ts` (`claude-sonnet-5-5` for chat,
+  `claude-opus-5-5` for the gate judge, `claude-haiku-5-5` for titles, extraction and the research loop; effort and
+  thinking per call path in `lib/ai/call-paths.ts`, applied by `getLanguageModel(id, path)`). Fact embeddings and the
+  sidecar stay on OpenAI.
+- Pins with a reason: Python `<3.12` (kept as tested; OASIS 0.2.6 itself allows `<3.15`) and `mcp<2` (a guard for the
+  OASIS extra, `apps/research/pyproject.toml`); `ultracite@7.4.3`
+  (an unpinned `bunx ultracite` pulls a newer major); `better-auth`, `@better-auth/core` and `@better-auth/electron` in `apps/chat/package.json`,
+  all exact and equal (`better-auth` requires its own core version; a root `overrides` entry that forced an older core broke `import "better-auth"`).
 
 ### Commands
 ```bash
@@ -52,8 +55,9 @@ bun run build                    # only right before a push; it runs the DB migr
   `bun run db:migrate` instead (`docs/DATABASE.md`).
 - Env lives in the repo-root `.env.local` (gitignored; never open it). Variable names: the root `.env.example`,
   `apps/chat/lib/env-schema.ts`, `apps/research/app/config.py`.
-- Paid calls: chat turns, the gate judge, extraction, research runs and `bun run eval:gate` all hit OpenAI.
-  Spend shows in `UserCredit.credits` (cents). Ask before any bulk or eval run.
+- Paid calls: chat turns, the gate judge, extraction, research runs and `bun run eval:gate` hit Anthropic; fact
+  embeddings and the sidecar's simulation hit OpenAI. Spend shows in `UserCredit.credits` (cents). Ask before any bulk
+  or eval run.
 
 ### Env deltas
 None: nothing is deployed.
@@ -70,15 +74,19 @@ None: nothing is deployed.
 ### Branch, push & deploy
 - Default branch `main`. The public repo is `github.com/OfficialCodeVoyage/founder_idea_check`. The `upstream` remote
   is ChatJS with push disabled; never push to it.
-- Big or multi-file work goes on `feat|fix|chore/<slug>-<YYMMDD>`. Current release work lands on
-  `release/public-prep-261112`.
+- Big or multi-file work goes on `feat|fix|chore/<slug>-<YYMMDD>`.
+- `main` takes changes only through a PR with a green `ci-success`. Merges are squash-only and merged branches are
+  deleted automatically. Merge from the terminal with `gh pr merge <n> --squash --author-email "$(git config user.email)"`
+  so the merge commit carries the no-reply identity. A bare `gh` command must target this repo: `gh repo set-default`
+  is set; otherwise pass `-R OfficialCodeVoyage/founder_idea_check`, because the `upstream` remote makes `gh` default
+  to ChatJS.
 - A push to `main` is blocked while `.planning/STATE.md` → `### Blockers/Concerns` holds an unresolved push blocker
   (hook). Clear it with a `RESOLVED:` line inside the bullet; never delete the entry.
 - `/code-review` must cover changed ts/tsx/js/jsx/mjs/cjs/sql/css files before a push (global hook). Real but
   out-of-scope findings go to `.planning/DEFERRED-BY-BLOCKER.md` → Section F as `SWEEP-F<n>`. Python is outside that
   gate: `verify` (ruff) and pytest are its only automatic checks.
 - **CI:** `.github/workflows/ci.yml` is the only workflow and the only one with a `push` trigger; `ci-success` is the
-  one required check (`.github/rulesets/main.json`, applied on GitHub at go-live). Pin every action to a full commit
+  one required check (`.github/rulesets/main.json`, applied on GitHub). Pin every action to a full commit
   SHA with a version comment; no secrets, `schedule`, `workflow_run` or `release` triggers. Playwright e2e is local only.
   On PRs `scripts/test-integrity.sh` fails a deleted test file, an added `.only`/`.skip`/`pytest.mark.skip`, or a lower
   test-case count; never get a green run that way.

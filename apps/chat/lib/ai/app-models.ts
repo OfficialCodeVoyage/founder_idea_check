@@ -81,12 +81,17 @@ function buildChatModels(
     });
 }
 
+// THE GATEWAY IS PART OF EVERY KEY, as it is of `fetchModels`'s. Without it a
+// checkout that switched gateways kept serving the old gateway's catalog from
+// `.next/cache` for up to the revalidate window (stale-while-revalidate after
+// that), so every new model id threw "Model ... not found" and chat turns 404ed
+// until the cache refreshed.
 const fetchAllAppModels = cache(
   async (): Promise<AppModelDefinition[]> => {
     const models = await fetchModels();
     return buildAppModels(models);
   },
-  ["all-app-models"],
+  [`all-app-models-${config.ai.gateway}`],
   { revalidate: 3600, tags: ["ai-gateway-models"] }
 );
 
@@ -95,7 +100,7 @@ export const fetchChatModels = cache(
     const appModels = await fetchAllAppModels();
     return buildChatModels(appModels);
   },
-  ["chat-models"],
+  [`chat-models-${config.ai.gateway}`],
   { revalidate: 3600, tags: ["ai-gateway-models"] }
 );
 
@@ -130,7 +135,7 @@ const KNOWN_MODEL_IDS = new Set<string>(
  * Returns the default enabled models for a given list of app models.
  * Includes curated defaults + any new models from the API not in models.generated.ts
  */
-export function getDefaultEnabledModels(
+function getDefaultEnabledModels(
   appModels: AppModelDefinition[]
 ): Set<AppModelId> {
   const enabled = new Set<AppModelId>(config.ai.curatedDefaults);
@@ -149,5 +154,28 @@ export function getDefaultEnabledModels(
     }
   }
 
+  return enabled;
+}
+
+/**
+ * The models a user has enabled: the defaults for `appModels`, then each saved
+ * preference turns its model on or off. With no preferences (none saved, or not
+ * loaded yet) this is the default set.
+ */
+export function resolveEnabledModels(
+  appModels: AppModelDefinition[],
+  preferences:
+    | readonly { modelId: string; enabled: boolean }[]
+    | null
+    | undefined
+): Set<AppModelId> {
+  const enabled = getDefaultEnabledModels(appModels);
+  for (const pref of preferences ?? []) {
+    if (pref.enabled) {
+      enabled.add(pref.modelId as AppModelId);
+    } else {
+      enabled.delete(pref.modelId as AppModelId);
+    }
+  }
   return enabled;
 }

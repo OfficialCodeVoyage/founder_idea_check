@@ -72,6 +72,10 @@ describe("ANTHROPIC_MODELS catalog", () => {
 
   it("includes the Claude 5 family and the pinned Haiku 4.5 snapshot", () => {
     const ids = new Set(ANTHROPIC_MODELS.map((model) => model.id));
+    // The three models chat.config.ts runs on.
+    expect(ids.has("claude-opus-5-5")).toBe(true);
+    expect(ids.has("claude-sonnet-5-5")).toBe(true);
+    expect(ids.has("claude-haiku-5-5")).toBe(true);
     expect(ids.has("claude-opus-5")).toBe(true);
     expect(ids.has("claude-sonnet-5")).toBe(true);
     expect(ids.has("claude-fable-5")).toBe(true);
@@ -129,7 +133,6 @@ describe("AnthropicGateway", () => {
   });
 
   it("returns the static catalog with no API key and no network", async () => {
-    // biome-ignore lint/performance/noDelete: the var must be absent, not "undefined"
     delete process.env.ANTHROPIC_API_KEY;
 
     const models = await new AnthropicGateway().fetchModels();
@@ -158,7 +161,6 @@ describe("AnthropicGateway", () => {
   });
 
   it("throws a named error when ANTHROPIC_API_KEY is missing", () => {
-    // biome-ignore lint/performance/noDelete: the var must be absent, not "undefined"
     delete process.env.ANTHROPIC_API_KEY;
 
     expect(() =>

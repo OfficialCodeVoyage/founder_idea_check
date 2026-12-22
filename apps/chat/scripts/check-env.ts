@@ -26,6 +26,7 @@ import { isPlaywrightTestEnvironment } from "../lib/playwright-test-environment"
 import { storageProvider } from "../lib/storage-provider";
 import {
   getStorageEnvironmentRequirements,
+  STORAGE_VARIABLE_HINTS,
   type StorageEnvironmentVariable,
 } from "../lib/storage-provider-metadata";
 
@@ -48,7 +49,7 @@ interface ValidationError {
 }
 
 /** Non-fatal notices collected during validation and printed at the end. */
-const authWarnings: string[] = [];
+const warnings: string[] = [];
 
 type StaticToolEnvVar = {
   description?: string;
@@ -238,6 +239,23 @@ function validateGatewayKey(env: NodeJS.ProcessEnv): ValidationError | null {
   };
 }
 
+/**
+ * OPENAI_API_KEY outside the gateway. It used to be checked as the gateway's
+ * key; with the gateway on Anthropic nothing checked it, although two features
+ * still call OpenAI with it whatever the gateway is: the fact embeddings
+ * (`lib/embeddings/provider.ts`, which fall back to keyword retrieval without
+ * it) and the research sidecar's persona simulation (`/v1/simulate`). A warning,
+ * not a failure: the chat and the gate run without it.
+ */
+function openAiKeyWarning(env: NodeJS.ProcessEnv): string | null {
+  // Prevent TS from narrowing to the current literal config value.
+  const gateway = (() => config.ai.gateway as GatewayType)();
+  if (gateway === "openai" || env.OPENAI_API_KEY) {
+    return null;
+  }
+  return "OPENAI_API_KEY is not set. Chat and the gate run without it, but the fact embeddings fall back to keyword retrieval and the research sidecar's persona simulation cannot run.";
+}
+
 function hasStorageEnvVariable(
   variable: StorageEnvironmentVariable,
   env: NodeJS.ProcessEnv
@@ -262,6 +280,47 @@ function validateStorage(env: NodeJS.ProcessEnv): ValidationError | null {
     };
   }
 
+  // Our requirement check runs before the adapter is built: files-sdk 3's
+  // `vercelBlob()` throws on missing credentials in its constructor, and its
+  // message says BLOB_STORE_ID alone is enough on Vercel, which is not the
+  // rule this app checks.
+  const missing = getStorageEnvironmentRequirements(
+    storageProvider.slug,
+    storageProvider.options
+  )
+    .filter(
+      (requirement) =>
+        !requirement.options.some((option) =>
+          option.every((variable) => hasStorageEnvVariable(variable, env))
+        )
+    )
+    .map((requirement) => {
+      const options = requirement.options
+        .map((option) => option.map(({ key }) => key).join(" + "))
+        .join(" or ");
+      const hinted = new Set(
+        requirement.options
+          .flat()
+          .map(({ key }) => key)
+          .filter((key) => STORAGE_VARIABLE_HINTS[key])
+      );
+      const hints = [...hinted].map(
+        (key) => `${key}: ${STORAGE_VARIABLE_HINTS[key]}`
+      );
+      return hints.length > 0 ? `${options} (${hints.join("; ")})` : options;
+    });
+  if (missing.length > 0) {
+    return { feature: `fileStorage (${metadata.name})`, missing };
+  }
+
+  // Widened: a generated lib/storage-provider.ts narrows `slug` to its one
+  // provider, and comparing two different literals does not type-check.
+  const slug: string = storageProvider.slug;
+  const conflict = slug === "vercel-blob" ? getBlobStoreConflict(env) : null;
+  if (conflict) {
+    return { feature: `fileStorage (${metadata.name})`, missing: [conflict] };
+  }
+
   try {
     storageProvider.createAdapter();
   } catch (error) {
@@ -273,25 +332,32 @@ function validateStorage(env: NodeJS.ProcessEnv): ValidationError | null {
     };
   }
 
-  const missing = getStorageEnvironmentRequirements(
-    storageProvider.slug,
-    storageProvider.options
-  )
-    .filter(
-      (requirement) =>
-        !requirement.options.some((option) =>
-          option.every((variable) => hasStorageEnvVariable(variable, env))
-        )
-    )
-    .map((requirement) =>
-      requirement.options
-        .map((option) => option.map(({ key }) => key).join(" + "))
-        .join(" or ")
-    );
+  return null;
+}
 
-  return missing.length > 0
-    ? { feature: `fileStorage (${metadata.name})`, missing }
-    : null;
+const STORE_ID_PREFIX = /^store_/;
+
+/**
+ * Both Vercel Blob credentials set, naming different stores. files-sdk
+ * (`vercelBlob`'s auth resolution) prefers BLOB_STORE_ID, and @vercel/blob
+ * then uses it whenever it finds an OIDC token (VERCEL_OIDC_TOKEN, or the
+ * request header on Vercel Functions), falling back to BLOB_READ_WRITE_TOKEN
+ * otherwise; a leftover id for another store would silently take every read
+ * and write. Both set for the SAME store is fine (the token embeds its store
+ * id: `vercel_blob_rw_<storeId>_<secret>`), so only a mismatch fails.
+ */
+function getBlobStoreConflict(env: NodeJS.ProcessEnv): string | null {
+  const token = env.BLOB_READ_WRITE_TOKEN;
+  const storeId = env.BLOB_STORE_ID;
+  if (!(token && storeId)) {
+    return null;
+  }
+  const normalize = (id: string) => id.trim().replace(STORE_ID_PREFIX, "");
+  const tokenStoreId = normalize(token.split("_")[3] ?? "");
+  if (tokenStoreId && tokenStoreId === normalize(storeId)) {
+    return null;
+  }
+  return "BLOB_READ_WRITE_TOKEN and BLOB_STORE_ID are both set but name different stores. BLOB_STORE_ID wins whenever an OIDC token is found (VERCEL_OIDC_TOKEN, or the request header on Vercel), BLOB_READ_WRITE_TOKEN otherwise. Unset one of them.";
 }
 
 function validateAiTools(env: NodeJS.ProcessEnv): ValidationError[] {
@@ -367,7 +433,7 @@ function validateAuthentication(env: NodeJS.ProcessEnv): ValidationError[] {
     if (isProductionEnvironment(env)) {
       errors.push(message);
     } else {
-      authWarnings.push(
+      warnings.push(
         "No social auth provider is enabled in chat.config.ts. In development, sign in at /api/dev-login (see GETTING-STARTED.md)."
       );
     }
@@ -492,7 +558,11 @@ async function checkEnv(): Promise<void> {
     }
   }
 
-  for (const warning of authWarnings) {
+  const openAiWarning = openAiKeyWarning(env);
+  if (openAiWarning) {
+    warnings.push(openAiWarning);
+  }
+  for (const warning of warnings) {
     console.warn(`⚠️  ${warning}`);
   }
 

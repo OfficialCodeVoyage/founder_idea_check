@@ -6,11 +6,12 @@ The reference for people who already have the app running. If you are starting f
 ## Prerequisites
 
 - Bun 1.3.14 or newer. The repo pins `packageManager: bun@1.3.14`; npm and pnpm refuse to install it.
-- Node.js 20.9 or newer (Next.js runs on it).
+- Node.js 22 or newer (Next.js runs on 20.9, but the file-storage library, files-sdk, needs 22).
 - Docker with Compose v2.
 - bash: the scripts are written for it, so on Windows use WSL 2.
 - Python 3.11 and [uv](https://docs.astral.sh/uv/), only if you run the research service outside Docker. It must be
-  3.11: the simulation library pins `>=3.10,<3.12`.
+  3.11: that is the version the service is tested on (the simulation library now allows `>=3.10,<3.15`, but
+  loosening the bound is a separate change).
 
 ## Ports and services
 
@@ -127,9 +128,20 @@ Attachments and generated images and videos are stored in Vercel Blob through fi
 (`apps/chat/lib/storage-provider.ts`), as **private** blobs (`access: "private"`). A public blob can be read by anyone
 who has the store id and the key, straight from the Blob CDN, around the access checks in `/api/files/content`. A
 private blob is read only with the app's own credentials, so that route is the only way in. The Blob store must accept
-private blobs. Nothing is deployed yet, so no stored file is at risk today. Two consequences matter for a deployment:
+private blobs. Every read, from any store, is streamed through `/api/files/content` after its access check; no store
+is ever answered with a redirect to a provider link, because a presigned URL (files-sdk signs them for a private Vercel
+Blob, S3, GCS, Azure, R2 and more) works for whoever holds it, without the check, until it expires
+(`apps/chat/lib/file-content-response.ts::createFileContentResponse`). That is the price of the access check: every
+file passes through the app's function, so its bandwidth and run time grow with the file's size, and no browser fetches
+a byte range straight from the store. Each response carries `Cache-Control: private, no-store`, so no shared cache can
+replay a file to someone the check would refuse. The app needs `BLOB_READ_WRITE_TOKEN`, or `BLOB_STORE_ID` plus
+`VERCEL_OIDC_TOKEN`. Vercel builds set `VERCEL_OIDC_TOKEN` for you and `vercel env pull` writes it locally; it is a
+short-lived token, so do not paste a long-lived value. `check-env` (`apps/chat/scripts/check-env.ts`) names both
+options when neither is met, and fails when `BLOB_READ_WRITE_TOKEN` and `BLOB_STORE_ID` name different stores:
+`BLOB_STORE_ID` wins whenever an OIDC token is found, so a leftover id would silently take every read and write.
+Nothing is deployed yet, so no stored file is at risk today. Two consequences matter for a deployment:
 
-- **Blobs uploaded as public before this change will not load.** In private mode files-sdk 2.1.0 reads every file with
+- **Blobs uploaded as public before this change will not load.** In private mode files-sdk reads every file with
   `blob.get(key, { access: "private" })` and reports anything that does not come back that way as `NotFound`, so a
   store that already holds public blobs (one used by this app before the switch, or by upstream ChatJS) serves them as
   404. One-off fix, before going live on such a store: create a private Blob store; copy every blob into it under the
@@ -203,8 +215,8 @@ database unless you point its `DATABASE_URL` somewhere else.
   `docker exec -i ic-pg psql -U postgres -d ideacheck < <file>.sql`. If you use `db:push` to experiment, treat the
   database as throwaway and reset it with `docker compose down -v`.
 - **Look at it:** `docker exec -it ic-pg psql -U postgres -d ideacheck`.
-- **Demo data:** `bun run db:seed` is optional and idempotent. It creates the `dev@localhost` user, a balance row and a
-  project called Demo idea with phase 1 active.
+- **Demo data:** `bun run db:seed` is optional and idempotent. It creates the `dev@localhost` user, its spend-meter row
+  and a project called Demo idea with phase 1 active.
 
 ## Checks
 
@@ -232,21 +244,29 @@ bun run lint
 - `bun run build` only right before a push, never while iterating: it runs `check-env` strictly and the migrator, then
   `next build`.
 - CI runs `verify`, the unit tests, the sidecar tests and a test-integrity check on every pull request; the one required
-  check is `ci-success`. [`CONTRIBUTING.md`](CONTRIBUTING.md) has the details.
+  check is `ci-success`, and a pull request is squash-merged into `main`.
+  [`CONTRIBUTING.md`](CONTRIBUTING.md) has the details.
 
 ## What costs money
 
-- Chat turns, the phase gate's judge, fact extraction, fact embeddings and research all call OpenAI with your key.
-- `cd apps/chat && bun run eval:gate` runs the gate calibration against the real judge: about 24 calls on the chat
-  model, `gpt-5.6-terra`. Run it deliberately, never as a habit.
-- The app also keeps a local spending cap, `UserCredit.credits`, in cents. A new user starts with 50 and nothing tops it
-  up. Raise it with
-  `docker exec ic-pg psql -U postgres -d ideacheck -c 'update "UserCredit" set credits = 2000;'`.
+- Chat turns, the phase gate's judge, fact extraction, titles and research call Anthropic with `ANTHROPIC_API_KEY`
+  (`chat.config.ts` sets `gateway: "anthropic"`). The fact embeddings (`lib/embeddings/provider.ts`) and the sidecar's
+  persona simulation call OpenAI with `OPENAI_API_KEY`, whichever gateway is set; without that key retrieval falls back
+  to keywords and the simulation cannot run.
+- `cd apps/chat && bun run eval:gate` runs the gate calibration against the real judge: about 24 calls on the judge
+  model, `claude-opus-5-5` at effort `high`. Run it deliberately, never as a habit.
+- The app also records an estimate of each account's spend in `UserCredit.credits`, in cents. A new user starts at 50,
+  and every turn, title, post-turn pass and simulation subtracts its estimated cost (`lib/db/credits.ts::deductCredits`).
+  It is a meter, never a limit: nothing reads it to refuse anything, it goes negative, and the UI does not show it. The
+  row is created by the first charge (or `db:seed`). Read it with
+  `docker exec ic-pg psql -U postgres -d ideacheck -c 'select "userId", credits from "UserCredit";'`.
+- So a copy has no spend cap of its own for signed-in users: the monthly spend limit on the Anthropic and OpenAI keys
+  is the only one. Set it before exposing a copy with open sign-in (Google, GitHub or Vercel OAuth credentials set).
+  Anonymous visitors keep their cookie message count, rate limit and model allow-list (`chat.config.ts` →
+  `anonymous`).
 
 ## Rough edges
 
-- There is no credit top-up screen, so a long session ends in a bare `Insufficient credits` (HTTP 402) until you raise
-  the balance as above.
 - When the gate cannot run (a missing or wrong key, a model id the gateway does not serve) the phase strip says
   `no verdict for this turn` or shows a fail-closed BLOCK. The reason is in the log of the terminal running the app.
 - Switching `ai.gateway` in `chat.config.ts` without running `bun run fetch:models` leaves

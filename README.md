@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="apps/chat/app/icon.svg" alt="Founder Idea Check" width="64" height="64">
+<img src="apps/chat/app/icon.svg" alt="IdeaGate" width="64" height="64">
 
-# Founder Idea Check
+# IdeaGate
 
 Test a startup idea before you build it.
 
@@ -10,7 +10,7 @@ Test a startup idea before you build it.
 
 <br />
 
-Founder Idea Check is a chat app for founders. You describe an idea and it walks you through eight validation
+IdeaGate (formerly Founder Idea Check) is a chat app for founders. You describe an idea and it walks you through eight validation
 phases. After every answer it checks what you have actually established, and it will not move you to the next phase
 on enthusiasm alone: each phase has exit criteria, and a gate written as plain code refuses to pass them without
 evidence. When you are done, the project exports as a folder of documents that a coding agent can start from.
@@ -69,9 +69,11 @@ what comes back as leads to follow up, not as proof. The sources, their defaults
 
 ## Quick start
 
-You need [Bun](https://bun.sh) 1.3.14 or newer, Node.js 20.9 or newer, Docker with Compose v2, and an
-[OpenAI API key](https://platform.openai.com/api-keys) on an account with billing enabled. The scripts are written for
-bash, so use macOS or Linux, or WSL 2 on Windows.
+You need [Bun](https://bun.sh) 1.3.14 or newer, Node.js 22 or newer, Docker with Compose v2, and two API keys, each on
+an account with billing enabled: an [Anthropic API key](https://platform.claude.com/settings/keys) for the chat, the
+gate's judge, fact extraction, titles and research, and an [OpenAI API key](https://platform.openai.com/api-keys) for
+the fact embeddings and the research service's persona simulation. The scripts are written for bash, so use macOS or
+Linux, or WSL 2 on Windows.
 
 ```bash
 git clone https://github.com/OfficialCodeVoyage/founder_idea_check.git
@@ -80,8 +82,8 @@ bun install
 cp .env.example .env.local
 ```
 
-Open `.env.local` and set two values: `AUTH_SECRET` (generate one with `openssl rand -base64 32`) and
-`OPENAI_API_KEY`. Leave `DATABASE_URL` as it is. Then:
+Open `.env.local` and set three values: `AUTH_SECRET` (generate one with `openssl rand -base64 32`),
+`ANTHROPIC_API_KEY` and `OPENAI_API_KEY`. Leave `DATABASE_URL` as it is. Then:
 
 ```bash
 docker compose up -d --wait   # Postgres with pgvector, Valkey (Redis-compatible), and the research service
@@ -99,15 +101,21 @@ signing out and other authenticated form posts fail with a 403.
 
 ## What it costs and what leaves your machine
 
-- Every chat turn, the gate's judge, fact extraction, fact embeddings and research call OpenAI with your key, so you
-  pay OpenAI directly. The chat and the gate use `gpt-5.6-terra`, titles and fact extraction use `gpt-5.6-luna`, and
-  research uses both.
-- The app keeps its own spending cap as a credit balance in your local database. A new account starts with about
-  $0.50 and there is no top-up screen, so you will want to raise it; [`GETTING-STARTED.md`](GETTING-STARTED.md) shows
-  how.
+- Every chat turn, the gate's judge, fact extraction, titles and research call Anthropic with your key, and the fact
+  embeddings and the persona simulation call OpenAI with yours, so you pay both directly. The chat uses
+  `claude-sonnet-5-5`, the gate's judge `claude-opus-5-5`, titles and fact extraction `claude-haiku-5-5`, and research
+  uses Haiku and Sonnet.
+- The app records an estimate of what each account has spent, in cents, in your local database (`UserCredit.credits`,
+  which starts at 50). It is a meter, never a limit: nothing stops when it reaches zero, and the app shows no balance.
+  Your Anthropic and OpenAI accounts are the real bill.
+- **A copy has no spend cap of its own for signed-in users.** The monthly spend limit you set on your API keys, at
+  Anthropic and at OpenAI, is the only cap. Do not expose a copy to the public internet with sign-in open (Google,
+  GitHub or Vercel OAuth credentials set) without setting that limit. Visitors who are not signed in still have their
+  own message and rate limits.
 - Your projects, chats and facts live in the Postgres container on your machine. What leaves it: your messages and
-  facts go to OpenAI to produce answers, and research queries go from your machine to the public sources you have
-  enabled. The app sends no analytics and no telemetry.
+  facts go to Anthropic to produce answers, facts go to OpenAI to be embedded (and to simulate personas when you run a
+  simulation), and research queries go from your machine to the public sources you have enabled. The app sends no
+  analytics and no telemetry.
 
 ## More
 
@@ -122,7 +130,7 @@ signing out and other authenticated form posts fail with a 403.
 
 ## Built on ChatJS
 
-Founder Idea Check is a fork of [ChatJS](https://github.com/FranciscoMoretti/chat-js) by Francisco Moretti, an
+IdeaGate is a fork of [ChatJS](https://github.com/FranciscoMoretti/chat-js) by Francisco Moretti, an
 Apache-2.0 chat application framework. The chat interface, authentication and much of the plumbing come from it.
 What was changed and added is listed in [`NOTICE`](NOTICE); code taken from other projects, with its licence, is
 recorded in [`THIRD_PARTY.md`](THIRD_PARTY.md) and [`THIRD_PARTY-research.md`](THIRD_PARTY-research.md).
